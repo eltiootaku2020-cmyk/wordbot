@@ -1,6 +1,6 @@
 # Gestor local de canon — prototipo en desarrollo
 
-**Estado de validación de la cadena actual (17-12-2026):** GitHub Actions aprobó **248 pruebas Python y la comprobación sintáctica JavaScript** en la rama `feat/session-history-search`: [ver resultados](https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50140704948). La cadena incluye las mejoras de búsqueda del historial (PR #66), vista previa de restauración (PR #65) y comparación estricta de testimonios (PR #64). Las tres siguen en PRs borrador y no están fusionadas; este resultado no debe confundirse con una versión ya integrada en `main`.
+**Estado de validación (17-12-2026):** GitHub Actions aprobó **257 pruebas Python y sintaxis JavaScript** en la PR #71: [ver CI](https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50143664718). La cadena #64–#71 incluye comparación de testimonios, búsqueda, vista previa de restauración, cobertura de backups, exportación/importación portable y controles de canon/privacidad. La PR #72 añade una matriz Linux/Windows; su resultado actual debe consultarse [aquí](https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50144191973). Todas siguen en borrador y no están fusionadas; esto no es una versión integrada en `main`.
 
 La validación automatizada usa el proveedor simulado y no implica que se haya completado la instalación manual en Windows, el intercambio real con ChatGPT/Gemini web ni una campaña narrativa externa de 50–100 turnos.
 
@@ -65,14 +65,22 @@ No pegues claves API en una conversación, en GitHub ni en una exportación de L
 
 Implementado en la cadena actual de desarrollo: interfaz local, SQLite, importación de Lorebook JSON, contexto con presupuesto configurable en caracteres e inspector, modo manual de ChatGPT/Gemini web, adaptadores API iniciales, eventos y cambios con aprobación, reloj, inventario, relaciones, poderes, mapa geométrico, desplazamientos, agendas autónomas de NPC, observaciones ambientales con aprobación, conocimiento individual, procedencia de testimonios/rumores, correcciones, comparaciones, copias/restauración con vista previa y búsqueda de mensajes/eventos antiguos.
 
-Todavía incompleto o sin validación final: resolución exhaustiva de conflictos entre prioridades del Lorebook, revisión de todos los registros históricos sin audiencia, exportación portable de mundos/partidas/logs, medición real de tokens/costes por proveedor, prueba manual de instalación/interfaz en Windows/Chromium y campaña real de 50–100 intercambios con ChatGPT/Gemini web. La selección semántica avanzada de Lorebook y RAG no se consideran requisitos hasta que una prueba demuestre su necesidad. Las mejoras de la cadena actual siguen en PRs borrador y no constituyen una versión integrada.
+Todavía incompleto o sin validación final: campaña real de 50–100 intercambios con ChatGPT/Gemini web, instalación manual e interacción visual en Windows/Chromium, medición de tokens/costes en proveedores API que entreguen esas métricas y un detector semántico de contradicciones entre entradas Lorebook. La matriz de CI de Windows/Ubuntu no sustituye la prueba en el PC destino. La cadena sigue en PRs borrador y no constituye una versión integrada.
 
 Este es un prototipo de desarrollo, no una aplicación final endurecida para producción. Ejecuta solo en tu propio PC y no expongas el servidor a Internet.
 
 
+## Exportación e importación portable
+
+- Exportar un mundo: `GET /api/worlds/{world_id}/export`.
+- Exportar una partida: `GET /api/sessions/{session_id}/export`.
+- Importar un paquete Word Bot ZIP v1: `POST /api/import` con `Content-Type: application/zip`.
+- La importación crea un mundo/partida independientes con identificadores nuevos y referencias internas remapeadas; no sobrescribe el origen. Los ajustes locales, `.env` y claves API no se exportan ni importan.
+- Un paquete de partida incorpora la definición de su mundo y se importa como una copia del mundo; no se fusiona con un mundo ya existente.
+
 ## Validación automática
 
-Nota histórica: las ejecuciones de 15, 38, 73, 79, 81, 82, 83 y 89 pruebas pertenecen a revisiones anteriores. La cadena actual (#64–#66) aprobó 248 pruebas Python y sintaxis JavaScript: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50140704948. Ninguna CI sustituye la prueba manual en Windows.
+Nota histórica: las ejecuciones anteriores de 15–89 pruebas no reflejan el estado actual. La PR #71 aprobó 257 pruebas y sintaxis JavaScript: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50143664718. La matriz #72 ejecuta la suite en Linux y Windows: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50144191973. Ninguna CI sustituye la instalación y prueba manual en el PC destino.
 
 ## Hallazgos importantes antes de una campaña larga
 
@@ -85,7 +93,7 @@ No expongas el servidor a Internet: el prototipo está pensado para ejecutarse s
 
 ## Qué valida la CI actual
 
-La CI posterior al merge de PR #14 aprobó 89 pruebas Python y sintaxis JavaScript; ese resultado es histórico: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/40947007582. La validación más reciente de la cadena (#64–#66) aprobó 248 pruebas: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50140704948. La CI usa proveedor simulado; no usa respuestas reales de chats web, no demuestra el intercambio manual en Windows ni mide tokens/coste de API.
+La CI posterior al merge de PR #14 aprobó 89 pruebas Python y sintaxis JavaScript; ese resultado es histórico: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/40947007582. La validación más reciente de código en #71 aprobó 257 pruebas: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50143664718. La matriz Windows/Linux de #72 está en curso: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50144191973. La CI usa proveedor simulado; no usa respuestas reales de chats web, no demuestra el intercambio manual en Windows ni mide tokens/coste de API.
 
 Limitaciones conocidas:
 - Las compras se cobran dentro de `InventoryOperation acquire`; no debe emitirse además un `ResourceOperation spend` duplicado para ese evento.
