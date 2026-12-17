@@ -26,6 +26,15 @@ def test_database_persists_and_backups(tmp_path: Path):
 
 
 
+def test_database_initialize_closes_sqlite_handle_for_windows_file_cleanup(tmp_path: Path):
+    path = tmp_path / "close-handle.sqlite3"
+    Database(str(path)).initialize()
+
+    # Windows refuses to remove a database while a connection handle remains open.
+    path.unlink()
+    assert not path.exists()
+
+
 def test_database_migrates_legacy_messages_table(tmp_path: Path):
     path = tmp_path / "legacy.sqlite3"
     with sqlite3.connect(path) as conn:
