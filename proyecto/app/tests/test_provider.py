@@ -84,3 +84,33 @@ def test_manual_parser_rejects_two_json_objects_even_if_both_are_valid():
     one = json.dumps(payload, ensure_ascii=False)
     with pytest.raises(ValueError):
         parse_narrator_response("Borrador:\n" + one + "\nVersión final:\n" + one)
+
+
+def test_provider_usage_normalization_keeps_missing_counts_unknown():
+    from canon_manager.providers import _provider_usage
+
+    usage = _provider_usage(
+        "openai", "gpt-test",
+        {"input_tokens": 11, "output_tokens": "unknown", "total_tokens": 11},
+        input_keys=("input_tokens",),
+        output_keys=("output_tokens",),
+        total_keys=("total_tokens",),
+    )
+    assert usage == {
+        "status": "reported",
+        "provider": "openai",
+        "model": "gpt-test",
+        "input_tokens": 11,
+        "output_tokens": None,
+        "total_tokens": 11,
+    }
+
+
+def test_manual_chat_provider_marks_token_usage_unavailable():
+    from canon_manager.providers import ManualChatProvider
+
+    provider = ManualChatProvider("chatgpt_web")
+    assert provider.usage_metadata["status"] == "unavailable"
+    assert "no expone métricas" in provider.usage_metadata["reason"]
+
+
