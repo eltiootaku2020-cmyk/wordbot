@@ -420,7 +420,7 @@ def test_import_world_export_creates_isolated_copy_with_remapped_ids():
         imported_world_id = result["world_id"]
         assert imported_world_id != original_world_id
         assert result["scope"] == "world"
-        assert result["world_name"].startswith("Mundo de prueba (importado)")
+        assert result["world_name"].startswith("Isekai sin Destino") and result["world_name"].endswith("(importado)")
         with database.connection() as conn:
             original_entities = conn.execute(
                 "SELECT id,name FROM entities WHERE world_id=? ORDER BY name", (original_world_id,)
