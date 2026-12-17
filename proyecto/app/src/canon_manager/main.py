@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Response
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -5475,6 +5475,247 @@ def export_session_package(session_id: str):
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+MAX_PORTABLE_PACKAGE_BYTES = 25 * 1024 * 1024
+MAX_PORTABLE_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
+PORTABLE_SESSION_LOG_FILES = {
+    "logs/messages.jsonl",
+    "logs/events.jsonl",
+    "logs/state_changes.jsonl",
+}
+
+
+def _remap_portable_value(value: Any, id_map: dict[str, str]) -> Any:
+    if isinstance(value, str):
+        if value in id_map:
+            return id_map[value]
+        stripped = value.lstrip()
+        if stripped.startswith("{") or stripped.startswith("["):
+            try:
+                decoded = json.loads(value)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                return value
+            remapped = _remap_portable_value(decoded, id_map)
+            return json.dumps(remapped, ensure_ascii=False, separators=(",", ":"))
+        return value
+    if isinstance(value, list):
+        return [_remap_portable_value(item, id_map) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: _remap_portable_value(item, id_map)
+            for key, item in value.items()
+        }
+    return value
+
+
+def _portable_package_rows(package: dict[str, Any], scope: str):
+    world_data = package["world"]
+    records = [world_data["world"]]
+    for table in WORLD_EXPORT_TABLES:
+        records.extend(world_data[table])
+    session_data = package.get("session")
+    if scope == "session":
+        records.append(session_data["session"])
+        for table in RESTORE_SESSION_TABLES:
+            records.extend(session_data["tables"][table])
+    id_map: dict[str, str] = {}
+    for row in records:
+        if isinstance(row, dict):
+            identifier = row.get("id")
+            if isinstance(identifier, str) and identifier and identifier not in id_map:
+                id_map[identifier] = new_id()
+    return id_map
+
+
+def _validate_portable_rows(conn, table: str, rows: Any, required_columns: set[str]) -> list[dict[str, Any]]:
+    if not isinstance(rows, list):
+        raise HTTPException(status_code=422, detail=f"El paquete contiene una lista inválida para {table}.")
+    available_columns = _table_columns(conn, table)
+    validated: list[dict[str, Any]] = []
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise HTTPException(status_code=422, detail=f"El registro {index} de {table} no es un objeto.")
+        keys = set(row)
+        unknown = keys - available_columns
+        missing = required_columns - keys
+        if unknown or missing:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Esquema inválido en {table}: columnas desconocidas={sorted(unknown)}, faltantes={sorted(missing)}.",
+            )
+        validated.append(row)
+    return validated
+
+
+def _insert_portable_rows(conn, table: str, rows: list[dict[str, Any]], id_map: dict[str, str]) -> None:
+    for row in rows:
+        transformed = {
+            column: _remap_portable_value(value, id_map)
+            for column, value in row.items()
+        }
+        columns = list(transformed)
+        placeholders = ",".join("?" for _ in columns)
+        column_sql = ",".join(columns)
+        conn.execute(
+            f"INSERT INTO {table}({column_sql}) VALUES({placeholders})",
+            tuple(transformed[column] for column in columns),
+        )
+
+
+def _read_portable_package(raw: bytes) -> dict[str, Any]:
+    if not raw or len(raw) > MAX_PORTABLE_PACKAGE_BYTES:
+        raise HTTPException(status_code=413, detail="El paquete está vacío o supera el límite de 25 MB.")
+    try:
+        with zipfile.ZipFile(io.BytesIO(raw), "r") as archive:
+            infos = archive.infolist()
+            names = [item.filename for item in infos]
+            if len(names) != len(set(names)):
+                raise HTTPException(status_code=422, detail="El ZIP contiene nombres de archivo duplicados.")
+            if any(
+                not name or name.startswith(("/", "\\")) or ".." in Path(name).parts
+                or "\\" in name or "\x00" in name
+                for name in names
+            ):
+                raise HTTPException(status_code=422, detail="El ZIP contiene una ruta de archivo no permitida.")
+            if any(item.flag_bits & 0x1 for item in infos):
+                raise HTTPException(status_code=422, detail="No se aceptan archivos ZIP cifrados.")
+            if sum(item.file_size for item in infos) > MAX_PORTABLE_UNCOMPRESSED_BYTES:
+                raise HTTPException(status_code=413, detail="El contenido descomprimido supera el límite de 100 MB.")
+            if "manifest.json" not in names:
+                raise HTTPException(status_code=422, detail="Falta manifest.json.")
+            manifest = json.loads(archive.read("manifest.json").decode("utf-8"))
+            if not isinstance(manifest, dict) or manifest.get("format") != "wordbot-portable-export":
+                raise HTTPException(status_code=422, detail="El archivo no es una exportación portable de Word Bot.")
+            if manifest.get("format_version") != 1:
+                raise HTTPException(status_code=422, detail="Versión de paquete no compatible.")
+            scope = manifest.get("scope")
+            if scope not in {"world", "session"}:
+                raise HTTPException(status_code=422, detail="El alcance del paquete no es válido.")
+            expected = {"manifest.json", "world.json"}
+            if scope == "session":
+                expected.update({"session.json", *PORTABLE_SESSION_LOG_FILES})
+            if set(names) != expected:
+                raise HTTPException(status_code=422, detail="El contenido del ZIP no coincide con su manifiesto.")
+            listed_files = manifest.get("files")
+            if not isinstance(listed_files, list) or set(listed_files) != expected - {"manifest.json"}:
+                raise HTTPException(status_code=422, detail="La lista de archivos del manifiesto no coincide con el ZIP.")
+            world_data = json.loads(archive.read("world.json").decode("utf-8"))
+            if not isinstance(world_data, dict) or not isinstance(world_data.get("world"), dict):
+                raise HTTPException(status_code=422, detail="world.json no contiene una definición de mundo válida.")
+            for table in WORLD_EXPORT_TABLES:
+                if not isinstance(world_data.get(table), list):
+                    raise HTTPException(status_code=422, detail=f"world.json no contiene una lista válida para {table}.")
+            result = {"manifest": manifest, "world": world_data}
+            if scope == "session":
+                session_data = json.loads(archive.read("session.json").decode("utf-8"))
+                if (
+                    not isinstance(session_data, dict)
+                    or not isinstance(session_data.get("session"), dict)
+                    or not isinstance(session_data.get("tables"), dict)
+                ):
+                    raise HTTPException(status_code=422, detail="session.json no contiene una partida válida.")
+                for table in RESTORE_SESSION_TABLES:
+                    if not isinstance(session_data["tables"].get(table), list):
+                        raise HTTPException(status_code=422, detail=f"session.json no contiene una lista válida para {table}.")
+                result["session"] = session_data
+            return result
+    except HTTPException:
+        raise
+    except (zipfile.BadZipFile, UnicodeDecodeError, json.JSONDecodeError, ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail="No se pudo leer el paquete ZIP/JSON.") from exc
+
+
+@app.post("/api/import")
+async def import_portable_package(request: Request):
+    """Import a validated world/session export as a new, isolated copy."""
+    raw = await request.body()
+    package = _read_portable_package(raw)
+    manifest = package["manifest"]
+    world_data = package["world"]
+    scope = manifest["scope"]
+    original_world_id = str(world_data["world"].get("id", ""))
+    if not original_world_id or original_world_id != str(manifest.get("world_id", "")):
+        raise HTTPException(status_code=422, detail="El ID del mundo no coincide con el manifiesto.")
+    if scope == "session":
+        session_data = package["session"]
+        if (
+            str(session_data["session"].get("world_id", "")) != original_world_id
+            or str(session_data["session"].get("id", "")) != str(manifest.get("session_id", ""))
+        ):
+            raise HTTPException(status_code=422, detail="La partida no coincide con el manifiesto del paquete.")
+
+    with database.transaction() as conn:
+        world_record = world_data["world"]
+        world_required = {"id", "name", "canon_text", "created_at"}
+        if not world_required.issubset(world_record):
+            raise HTTPException(status_code=422, detail="La definición del mundo no contiene sus campos obligatorios.")
+        world_rows: dict[str, list[dict[str, Any]]] = {}
+        world_required_columns = {
+            "entities": {"id", "world_id", "name", "kind", "profile", "canonical_status", "created_at"},
+            "lore_entries": {"id", "world_id", "external_uid", "title", "keywords_json", "content", "priority", "canon_status", "created_at"},
+            "world_timeline_events": {"id", "world_id", "external_uid", "title", "description", "scheduled_day", "scheduled_minute", "location", "canon_status", "enabled", "created_at"},
+            "world_map_regions": {"world_id", "region_id", "map_json", "schema_version", "updated_at"},
+            "world_behavior_catalogs": {"world_id", "catalog_json", "schema_version", "updated_at"},
+        }
+        for table in WORLD_EXPORT_TABLES:
+            world_rows[table] = _validate_portable_rows(
+                conn, table, world_data[table], world_required_columns[table]
+            )
+        if not any(row.get("id") == original_world_id for row in [world_record]):
+            raise HTTPException(status_code=422, detail="El ID del mundo no es válido.")
+
+        id_map = _portable_package_rows(package, scope)
+        imported_world = dict(world_record)
+        imported_world_id = id_map[original_world_id]
+        imported_world["id"] = imported_world_id
+        original_name = str(imported_world["name"])
+        imported_name = original_name + " (importado)"
+        suffix = 2
+        while conn.execute("SELECT 1 FROM worlds WHERE name=?", (imported_name,)).fetchone():
+            imported_name = f"{original_name} (importado {suffix})"
+            suffix += 1
+        imported_world["name"] = imported_name
+        _insert_portable_rows(conn, "worlds", [imported_world], id_map)
+        for table in WORLD_EXPORT_TABLES:
+            _insert_portable_rows(conn, table, world_rows[table], id_map)
+
+        response: dict[str, Any] = {
+            "imported": True,
+            "scope": scope,
+            "world_id": imported_world_id,
+            "world_name": imported_name,
+        }
+        if scope == "session":
+            source_session = package["session"]["session"]
+            session_required = {"id", "world_id", "name", "day", "minute_of_day", "current_location", "protagonist_entity_id", "created_at", "updated_at"}
+            missing_session = session_required - set(source_session)
+            if missing_session:
+                raise HTTPException(status_code=422, detail=f"La partida carece de campos: {sorted(missing_session)}.")
+            session_rows: dict[str, list[dict[str, Any]]] = {}
+            for table in RESTORE_SESSION_TABLES:
+                session_rows[table] = _validate_portable_rows(
+                    conn, table, package["session"]["tables"][table],
+                    RESTORE_REQUIRED_COLUMNS[table],
+                )
+            mapped_session = {
+                key: _remap_portable_value(value, id_map)
+                for key, value in source_session.items()
+            }
+            imported_session_id = str(mapped_session["id"])
+            if mapped_session["world_id"] != imported_world_id:
+                raise HTTPException(status_code=422, detail="No se pudo reasignar el mundo de la partida importada.")
+            _insert_portable_rows(conn, "sessions", [source_session], id_map)
+            for table in RESTORE_SESSION_TABLES:
+                _insert_portable_rows(conn, table, session_rows[table], id_map)
+            response.update({
+                "session_id": imported_session_id,
+                "session_name": mapped_session["name"],
+                "record_counts": {table: len(rows) for table, rows in session_rows.items()},
+            })
+    return response
+
+
 
 
 

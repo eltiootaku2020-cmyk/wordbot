@@ -394,6 +394,169 @@ def test_session_export_contains_one_session_world_and_jsonl_logs_without_other_
         assert "NO_EXPORTAR" not in exported_text
 
 
+def test_import_world_export_creates_isolated_copy_with_remapped_ids():
+    import io
+    import zipfile
+
+    with TestClient(app) as client:
+        seed = client.post("/api/demo/seed", json={}).json()
+        original_world_id = seed["world_id"]
+        with database.transaction() as conn:
+            conn.execute(
+                "INSERT INTO lore_entries(id,world_id,external_uid,title,keywords_json,content,priority,canon_status) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (uuid.uuid4().hex, original_world_id, "import-lore", "Lore de importación", '["torre"]',
+                 "La torre está al norte.", 5, "confirmed"),
+            )
+        exported = client.get(f"/api/worlds/{original_world_id}/export")
+        assert exported.status_code == 200, exported.text
+        imported = client.post(
+            "/api/import",
+            content=exported.content,
+            headers={"Content-Type": "application/zip"},
+        )
+        assert imported.status_code == 200, imported.text
+        result = imported.json()
+        imported_world_id = result["world_id"]
+        assert imported_world_id != original_world_id
+        assert result["scope"] == "world"
+        assert result["world_name"].startswith("Isekai sin Destino") and result["world_name"].endswith("(importado)")
+        with database.connection() as conn:
+            original_entities = conn.execute(
+                "SELECT id,name FROM entities WHERE world_id=? ORDER BY name", (original_world_id,)
+            ).fetchall()
+            imported_entities = conn.execute(
+                "SELECT id,name FROM entities WHERE world_id=? ORDER BY name", (imported_world_id,)
+            ).fetchall()
+            imported_lore = conn.execute(
+                "SELECT * FROM lore_entries WHERE world_id=? AND external_uid='import-lore'",
+                (imported_world_id,),
+            ).fetchone()
+        assert [(row["name"]) for row in original_entities] == [row["name"] for row in imported_entities]
+        assert {row["id"] for row in original_entities}.isdisjoint({row["id"] for row in imported_entities})
+        assert imported_lore is not None
+        assert imported_lore["content"] == "La torre está al norte."
+
+
+def test_import_session_export_remaps_foreign_keys_and_restores_state_without_other_sessions():
+    with TestClient(app) as client:
+        seeded = client.post("/api/demo/seed", json={}).json()
+        original_session_id = seeded["session_id"]
+        original_world_id = seeded["world_id"]
+        with database.transaction() as conn:
+            session = conn.execute(
+                "SELECT protagonist_entity_id FROM sessions WHERE id=?", (original_session_id,)
+            ).fetchone()
+            protagonist_id = session["protagonist_entity_id"]
+            maelis_id = conn.execute(
+                "SELECT id FROM entities WHERE world_id=? AND name='Maelis Orven'",
+                (original_world_id,),
+            ).fetchone()["id"]
+            message_id = uuid.uuid4().hex
+            turn_id = "portable-import-turn"
+            conn.execute(
+                "INSERT INTO messages(id,session_id,turn_id,client_request_id,turn_index,role,"
+                "recipient_entity_id,content,provider,generation_status,metadata_json) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    message_id, original_session_id, turn_id, "portable-import-" + uuid.uuid4().hex,
+                    1, "assistant", maelis_id, "Maelis ve la torre.", "mock", "complete",
+                    json.dumps({"visibility": "scene", "audience_ids": [protagonist_id, maelis_id]}),
+                ),
+            )
+            event_id = uuid.uuid4().hex
+            conn.execute(
+                "INSERT INTO events(id,session_id,turn_id,external_ref,kind,entity_id,description,"
+                "witnesses_json,status,source_message_id) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (
+                    event_id, original_session_id, turn_id, "portable-import-event",
+                    "observation", maelis_id, "Maelis observa la torre.",
+                    json.dumps([protagonist_id, maelis_id]), "recorded", message_id,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO session_map_states(session_id,region_id,x_m,y_m,cell_size_m,exploration_json) "
+                "VALUES(?,?,?,?,?,?)",
+                (
+                    original_session_id, "bosque", 50.0, 75.0, 100.0,
+                    json.dumps({"discovered_cells": ["0:0", "1:0"]}),
+                ),
+            )
+            conn.execute(
+                "INSERT INTO inventory_items(id,session_id,item_key,display_name,quantity,condition,carrier_entity_id,location) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    uuid.uuid4().hex, original_session_id, "portable-sword", "Espada de prueba",
+                    1, "normal", protagonist_id, "Claro del bosque",
+                ),
+            )
+
+        exported = client.get(f"/api/sessions/{original_session_id}/export")
+        assert exported.status_code == 200, exported.text
+        imported = client.post(
+            "/api/import",
+            content=exported.content,
+            headers={"Content-Type": "application/zip"},
+        )
+        assert imported.status_code == 200, imported.text
+        result = imported.json()
+        imported_session_id = result["session_id"]
+        imported_world_id = result["world_id"]
+        assert imported_session_id != original_session_id
+        assert imported_world_id != original_world_id
+        with database.connection() as conn:
+            imported_session = conn.execute(
+                "SELECT * FROM sessions WHERE id=?", (imported_session_id,)
+            ).fetchone()
+            imported_message = conn.execute(
+                "SELECT * FROM messages WHERE session_id=?", (imported_session_id,)
+            ).fetchone()
+            imported_event = conn.execute(
+                "SELECT * FROM events WHERE session_id=?", (imported_session_id,)
+            ).fetchone()
+            imported_map = conn.execute(
+                "SELECT * FROM session_map_states WHERE session_id=?", (imported_session_id,)
+            ).fetchone()
+            imported_item = conn.execute(
+                "SELECT * FROM inventory_items WHERE session_id=?", (imported_session_id,)
+            ).fetchone()
+            imported_entity_ids = {
+                row["id"] for row in conn.execute(
+                    "SELECT id FROM entities WHERE world_id=?", (imported_world_id,)
+                ).fetchall()
+            }
+            foreign_key_errors = conn.execute("PRAGMA foreign_key_check").fetchall()
+
+        assert imported_session is not None
+        assert imported_session["world_id"] == imported_world_id
+        assert imported_session["protagonist_entity_id"] in imported_entity_ids
+        assert imported_message is not None
+        assert imported_message["id"] != message_id
+        assert imported_message["recipient_entity_id"] in imported_entity_ids
+        assert imported_event is not None
+        assert imported_event["id"] != event_id
+        assert imported_event["source_message_id"] == imported_message["id"]
+        imported_witnesses = json.loads(imported_event["witnesses_json"])
+        assert imported_session["protagonist_entity_id"] in imported_witnesses
+        assert imported_map is not None
+        assert json.loads(imported_map["exploration_json"])["discovered_cells"] == ["0:0", "1:0"]
+        assert imported_item is not None
+        assert imported_item["carrier_entity_id"] == imported_session["protagonist_entity_id"]
+        assert not foreign_key_errors
+
+
+def test_portable_import_rejects_unknown_or_malformed_packages_without_mutating_database():
+    with TestClient(app) as client:
+        before = client.get("/api/worlds").json()
+        response = client.post(
+            "/api/import",
+            content=b"not a zip",
+            headers={"Content-Type": "application/zip"},
+        )
+        assert response.status_code == 422
+        assert client.get("/api/worlds").json() == before
+
+
 def test_restore_accepts_older_backup_without_new_session_tables():
     import sqlite3
 
