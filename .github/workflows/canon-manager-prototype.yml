@@ -15,7 +15,14 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: Test suite (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest
+          - windows-latest
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: proyecto/app
@@ -37,14 +44,18 @@ jobs:
         with:
           node-version: "22"
       - name: Check inline JavaScript syntax
+        shell: bash
         run: |
           python - <<'PY'
           from pathlib import Path
+          from tempfile import gettempdir
           import re
+          import subprocess
           html = Path("src/canon_manager/static/index.html").read_text(encoding="utf-8")
           scripts = re.findall(r"<script>(.*?)</script>", html, flags=re.S | re.I)
           if not scripts:
               raise SystemExit("No se encontró un bloque JavaScript en la interfaz.")
-          Path("/tmp/canon-manager-ui.js").write_text("\n".join(scripts), encoding="utf-8")
+          script_path = Path(gettempdir()) / "canon-manager-ui.js"
+          script_path.write_text("\n".join(scripts), encoding="utf-8")
+          subprocess.run(["node", "--check", str(script_path)], check=True)
           PY
-          node --check /tmp/canon-manager-ui.js

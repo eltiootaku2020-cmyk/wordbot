@@ -1,6 +1,6 @@
 import os
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Iterator
 
@@ -338,7 +338,9 @@ class Database:
         return conn
 
     def initialize(self) -> None:
-        with self._connect() as conn:
+        # sqlite3.Connection.__exit__ commits/rolls back but does not close the handle.
+        # Use closing explicitly: Windows cannot remove/move a database with leaked handles.
+        with closing(self._connect()) as conn:
             conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
 
