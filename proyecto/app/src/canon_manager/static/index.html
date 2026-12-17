@@ -120,6 +120,7 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}label{font-size:13px;
         <option value="gemini">Gemini API (requiere API key)</option>
       </select>
     </div>
+    <p id="providerUsageSummary" class="muted" aria-live="polite">Uso de tokens: selecciona una partida para consultar las métricas informadas por el proveedor. El modo web manual no comparte sus tokens con Word Bot.</p>
     <div class="toolbar" aria-label="Portabilidad de mundos y partidas">
       <button id="exportWorldButton" type="button" disabled>Exportar mundo ZIP</button>
       <button id="exportSessionButton" type="button" disabled>Exportar partida ZIP</button>
@@ -522,6 +523,38 @@ function updatePortableControls() {
   el("exportWorldButton").disabled = !currentWorld;
   el("exportSessionButton").disabled = !currentSession;
   el("importPortableButton").disabled = portableImportInProgress;
+}
+async function refreshProviderUsage() {
+  const requestedSession = currentSession;
+  const target = el("providerUsageSummary");
+  if (!requestedSession) {
+    target.textContent = "Uso de tokens: selecciona una partida para consultar las métricas informadas por el proveedor.";
+    return;
+  }
+  target.textContent = "Consultando uso de tokens…";
+  try {
+    const data = await api("/api/sessions/" + encodeURIComponent(requestedSession) + "/usage");
+    if (requestedSession !== currentSession) return;
+    const format = value => value === null || value === undefined
+      ? "no informado"
+      : Number(value).toLocaleString("es-AR");
+    const providers = Object.entries(data.by_provider || {}).map(([name, stats]) =>
+      name + ": " + format(stats.input_tokens) + " entrada / " +
+      format(stats.output_tokens) + " salida / " + format(stats.total_tokens) + " total"
+    );
+    const status = data.reported_calls + " llamadas con métricas · " +
+      data.unavailable_calls + " sin métricas · " +
+      data.not_applicable_calls + " simuladas · " +
+      data.legacy_untracked_calls + " antiguas sin registro";
+    target.textContent = "Tokens informados por API: " + status +
+      " · Acumulado: " + format(data.input_tokens) + " entrada / " +
+      format(data.output_tokens) + " salida / " + format(data.total_tokens) + " total." +
+      (providers.length ? " Por proveedor: " + providers.join(" · ") + "." : "") +
+      " No se calculan costes ni se estiman datos ausentes.";
+  } catch (err) {
+    if (requestedSession !== currentSession) return;
+    target.textContent = "No se pudieron consultar las métricas de tokens: " + err.message;
+  }
 }
 async function downloadPortableExport(path, fallbackName) {
   const response = await fetch(path);
@@ -1739,6 +1772,7 @@ async function loadSession(sessionId) {
     el("manualResponseText").value = "";
   }
   await loadMessages();
+  await refreshProviderUsage();
   await loadState();
   await loadExplorationData();
   await refreshBackups();
