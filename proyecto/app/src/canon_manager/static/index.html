@@ -120,6 +120,12 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}label{font-size:13px;
         <option value="gemini">Gemini API (requiere API key)</option>
       </select>
     </div>
+    <div class="toolbar" aria-label="Portabilidad de mundos y partidas">
+      <button id="exportWorldButton" type="button" disabled>Exportar mundo ZIP</button>
+      <button id="exportSessionButton" type="button" disabled>Exportar partida ZIP</button>
+      <button id="importPortableButton" type="button">Importar ZIP</button>
+      <input id="portablePackageFile" type="file" accept=".zip,application/zip" hidden>
+    </div>
 
     <section class="exploration-panel" aria-labelledby="explorationTitle">
       <div class="exploration-head">
@@ -492,6 +498,7 @@ const el = id => document.getElementById(id);
 let currentWorld = "";
 let currentSession = "";
 let currentBackupPreview = null;
+let portableImportInProgress = false;
 let entityNames = {};
 let behaviorEntities = [];
 let lastState = null;
@@ -510,6 +517,32 @@ async function api(path, options) {
     throw error;
   }
   return body;
+}
+function updatePortableControls() {
+  el("exportWorldButton").disabled = !currentWorld;
+  el("exportSessionButton").disabled = !currentSession;
+  el("importPortableButton").disabled = portableImportInProgress;
+}
+async function downloadPortableExport(path, fallbackName) {
+  const response = await fetch(path);
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.detail || ("HTTP " + response.status));
+  }
+  const blob = await response.blob();
+  const disposition = response.headers.get("Content-Disposition") || "";
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  const filename = match ? match[1] : fallbackName;
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = filename;
+  anchor.style.display = "none";
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  return filename;
 }
 async function loadLocalSettings() {
   const config = await api("/api/settings");
@@ -688,9 +721,11 @@ async function refreshWorlds() {
   addOption(el("worldSelect"), "", "Selecciona mundo");
   worlds.forEach(w => addOption(el("worldSelect"), w.id, w.name));
   if (currentWorld && worlds.some(w => w.id === currentWorld)) el("worldSelect").value = currentWorld;
+  updatePortableControls();
 }
 async function refreshSessions() {
   currentWorld = el("worldSelect").value;
+  updatePortableControls();
   clearChildren(el("sessionSelect")); addOption(el("sessionSelect"), "", "Selecciona partida");
   clearChildren(el("recipientSelect")); addOption(el("recipientSelect"), "", "Escena / grupo");
   entityNames = {};
@@ -1687,6 +1722,7 @@ el("backupSelect").onchange = loadBackupPreview;
 async function loadSession(sessionId) {
   const changedSession = currentSession !== sessionId;
   currentSession = sessionId;
+  updatePortableControls();
   if (!currentSession) {
     preparedManualRequest = null;
     failedRequest = null;
@@ -1710,9 +1746,82 @@ async function loadSession(sessionId) {
 el("worldSelect").onchange = async () => {
   currentSession = "";
   await refreshSessions();
+  updatePortableControls();
   await loadExplorationData();
 };
-el("sessionSelect").onchange = async () => { if (el("sessionSelect").value) await loadSession(el("sessionSelect").value); };
+el("sessionSelect").onchange = async () => {
+  if (el("sessionSelect").value) await loadSession(el("sessionSelect").value);
+  else {
+    currentSession = "";
+    updatePortableControls();
+  }
+};
+el("exportWorldButton").onclick = async () => {
+  try {
+    if (!currentWorld) throw new Error("Selecciona un mundo.");
+    const filename = await downloadPortableExport(
+      "/api/worlds/" + encodeURIComponent(currentWorld) + "/export",
+      "wordbot-world.zip"
+    );
+    setStatus("Mundo exportado: " + filename, true);
+  } catch (err) {
+    setStatus("No se pudo exportar el mundo: " + err.message, false);
+  }
+};
+el("exportSessionButton").onclick = async () => {
+  try {
+    if (!currentSession) throw new Error("Selecciona una partida.");
+    const filename = await downloadPortableExport(
+      "/api/sessions/" + encodeURIComponent(currentSession) + "/export",
+      "wordbot-session.zip"
+    );
+    setStatus("Partida exportada: " + filename, true);
+  } catch (err) {
+    setStatus("No se pudo exportar la partida: " + err.message, false);
+  }
+};
+el("importPortableButton").onclick = () => {
+  el("portablePackageFile").value = "";
+  el("portablePackageFile").click();
+};
+el("portablePackageFile").onchange = async () => {
+  const file = el("portablePackageFile").files && el("portablePackageFile").files[0];
+  if (!file) return;
+  if (!file.name.toLowerCase().endsWith(".zip")) {
+    setStatus("Selecciona un archivo .zip exportado por Word Bot.", false);
+    return;
+  }
+  portableImportInProgress = true;
+  updatePortableControls();
+  try {
+    const response = await fetch("/api/import", {
+      method: "POST",
+      headers: {"Content-Type": "application/zip"},
+      body: file
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.detail || ("HTTP " + response.status));
+    currentWorld = result.world_id;
+    currentSession = result.session_id || "";
+    await refreshWorlds();
+    el("worldSelect").value = currentWorld;
+    await refreshSessions();
+    if (!currentSession) {
+      await loadExplorationData();
+    }
+    setStatus(
+      result.scope === "session"
+        ? "Partida importada como copia independiente: " + result.session_name
+        : "Mundo importado como copia independiente: " + result.world_name,
+      true
+    );
+  } catch (err) {
+    setStatus("No se pudo importar el paquete: " + err.message, false);
+  } finally {
+    portableImportInProgress = false;
+    updatePortableControls();
+  }
+};
 el("createWorldForm").onsubmit = async event => {
   event.preventDefault();
   try {
