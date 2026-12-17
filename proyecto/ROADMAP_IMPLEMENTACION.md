@@ -268,32 +268,39 @@ CI aprobada con 83 pruebas Python y sintaxis JavaScript: https://github.com/elti
 
 ## Auditoría de cierre — 17-12-2026
 
-Esta sección actualiza el estado real de las fases antiguas. Las notas de 29-10-2026 y los recuentos de 83/89 pruebas que aparecen arriba son registros históricos, no el estado de la versión actual.
+Esta sección es la referencia de estado actual. Las listas y cifras de pruebas de las fases anteriores son notas históricas y pueden corresponder a versiones previas.
 
-### Estado comprobado en la cadena actual
+### Funcionalidades implementadas en la cadena de trabajo
 
-La última rama validada es `feat/session-history-search`, con **248 pruebas aprobadas, 0 fallidas** y comprobación de sintaxis JavaScript en GitHub Actions: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50140704948.
+- **#64 — Testimonios coincidentes:** comparación textual estricta; solo minúsculas y espacios se normalizan. Acentos, puntuación y formas Unicode distintas se conservan.
+- **#65 — Restauración con vista previa:** verifica la copia, la sesión, el protagonista, el canon del mundo y los turnos en curso antes de habilitar la restauración.
+- **#66 — Búsqueda histórica:** busca mensajes y acontecimientos en una partida, con paginación, sin distinguir mayúsculas/acentos y sin alterar el canon.
+- **#68 — Integridad de backup:** el backup/restauración cubre las 21 tablas de sesión, incluidas valoración privada de PNJ, mapa descubierto y viajes; conserva compatibilidad con copias antiguas.
+- **#69 — Exportación portable:** ZIP versionado de mundo o partida, con manifiesto y registros JSONL; excluye claves, `.env`, ajustes locales y datos de otros mundos/partidas.
+- **#70 — Importación portable:** valida ZIP/JSON, crea copias aisladas con IDs nuevos y referencias remapeadas; no sobrescribe el origen ni importa secretos locales.
+- **#71 — Canon y privacidad:** distingue Lorebook confirmado, rumor y pendiente; excluye rechazados/desconocidos. Los mensajes históricos sin audiencia ni destinatario no se exponen a PNJ; se mantiene la recuperación privada antigua cuando hay destinatario explícito.
+- **#72 — Matriz CI Windows/Linux:** ejecuta la misma suite y la comprobación de JavaScript en ambos sistemas. La validación final de esta matriz debe consultarse en su ejecución de GitHub Actions; no sustituye la instalación manual en el PC del usuario.
 
-Mejoras recientes:
-- PR #64: comparación estricta de testimonios coincidentes; solo normaliza minúsculas y espacios, sin borrar diferencias de acentos, puntuación o caracteres Unicode compatibles.
-- PR #65: vista previa de restauración. Comprueba SQLite, esquema, identidad de sesión/protagonista y versión del mundo antes de mostrar la copia como restaurable.
-- PR #66: búsqueda local de mensajes y acontecimientos antiguos, con paginación, búsqueda sin distinción de mayúsculas/acentos y aislamiento por partida.
+### Pruebas automáticas verificadas
 
-La cadena está ordenada por dependencias: #66 parte de #65; #65 parte de #64; #64 continúa #63 y las mejoras previas de conocimiento de PNJ. Estas PR siguen abiertas en borrador y no están fusionadas. **No se deben contar como integradas en `main` ni en una versión distribuible.** La rama `main` se mantiene intacta según la política del proyecto.
+La última CI de código anterior a la matriz multiplataforma aprobó **257 pruebas Python y sintaxis JavaScript** en la PR #71: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50143664718.
 
-### Pendientes que todavía impiden declarar Word Bot al 100%
+La matriz de #72 está ejecutándose en: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50144191973. El job Ubuntu ya pasó; el job Windows debe completarse antes de contar la compatibilidad automatizada con Windows como verificada.
 
-1. **Integración ordenada:** revisión final de la cadena de PRs y resolución de cualquier conflicto entre ramas. No fusionar ninguna PR ni modificar `main` sin autorización explícita.
-2. **Compatibilidad histórica y privacidad:** auditar variantes antiguas de mensajes/eventos que carecen de metadatos de audiencia; mantener el aislamiento por personaje en migraciones y restauraciones.
-3. **Reglas de Lorebook:** definir y probar prioridad entre canon confirmado, contenido pendiente, rumores, retractaciones y correcciones cuando varias fichas compiten.
-4. **Exportación portable:** exportar mundos, partidas y registros/logs en un formato documentado que no incluya claves API ni `.env`. La copia SQLite actual es un respaldo íntegro de base de datos, no sustituye por sí sola a un paquete portable de mundo/partida.
-5. **Telemetría de proveedores:** registrar uso de tokens y coste cuando OpenAI/Gemini lo devuelvan; en el puente manual con chats web no se debe inventar ni prometer acceso a esas métricas.
-6. **Prueba real en Windows/Chromium:** instalar desde cero, ejecutar la interfaz y probar copiar/pegar, undo, backup y restore en el PC de destino.
-7. **Campaña externa larga:** ejecutar 50–100 intercambios reales mediante el flujo manual de ChatGPT y Gemini, variando escenas privadas/grupales, viajes, inventario, relaciones, rumores, correcciones, interrupciones y restauraciones.
-8. **Documentación de entrega:** actualizar las instrucciones de instalación y recuperación cuando la prueba manual encuentre diferencias.
+Todas las PR #64–#72 permanecen abiertas y en borrador, encadenadas por dependencias. **No están integradas en `main` ni forman todavía una versión distribuible.** La rama `main` se mantiene sin cambios.
+
+### Pendientes reales antes de declarar Word Bot terminado
+
+1. **Revisión e integración autorizada:** revisar la cadena completa #64–#72, reconciliar conflictos y decidir su integración. No fusionar PRs ni modificar `main` sin autorización explícita.
+2. **Instalación manual Windows/Chromium:** ejecutar desde cero en el PC destino; comprobar que el servidor arranca, la UI funciona, copiar/pegar con ChatGPT y Gemini, cambios aprobados, deshacer, búsqueda, backup, restauración y exportación/importación.
+3. **Campaña real de 50–100 turnos:** probar con el flujo manual de ChatGPT y Gemini, incluyendo escenas privadas/grupales, viajes, inventario, recursos, relaciones, rumores, correcciones, interrupciones, reinicio y restauración.
+4. **Telemetría API:** registrar uso/tokens/costes solo cuando el proveedor API lo entregue. El modo manual con chat web no expone esas métricas; no se deben inventar.
+5. **Contradicciones entre entradas Lorebook:** el narrador ahora debe dejar la inconsistencia sin resolver, pero no existe un detector semántico local que garantice encontrar todas las contradicciones entre párrafos.
+6. **Importación compatible:** el paquete portable actual usa formato v1 y crea un mundo independiente; no mezcla una partida importada con un mundo que ya exista ni importa automáticamente paquetes de formatos futuros.
+7. **Documentación final:** incorporar cualquier diferencia descubierta en el ensayo manual y publicar instrucciones de entrega/versionado.
 
 ### Criterios para declarar el 100%
 
-Word Bot se podrá declarar terminado cuando: (a) la cadena aprobada esté consolidada en una única rama de trabajo coherente; (b) la CI completa pase desde esa cabeza; (c) las auditorías de privacidad histórica y prioridad de Lorebook estén cerradas; (d) exista exportación portable y restauración probada; y (e) se documenten los resultados reales de Windows/Chromium y la campaña externa de 50–100 turnos.
+Word Bot se podrá declarar terminado cuando las PR necesarias estén revisadas y autorizadas, la cadena consolidada pase CI en Linux y Windows, la instalación manual Windows/Chromium sea satisfactoria, la exportación/importación y restauración se comprueben en una instalación limpia y la campaña real de 50–100 turnos quede documentada.
 
-El conteo de pruebas automáticas, por alto que sea, no sustituye las pruebas manuales. La memoria semántica/RAG queda aplazada: solo se añadirá si las pruebas revelan una necesidad concreta. El generador de bots para JanitorAI es una extensión opcional posterior, no un requisito del motor narrativo central.
+El número de pruebas automáticas no sustituye las pruebas de uso real. RAG/memoria semántica avanzada y el generador de bots para JanitorAI quedan como extensiones posteriores, no requisitos del motor narrativo central.
