@@ -472,7 +472,8 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}label{font-size:13px;
       <select id="backupSelect" style="min-width:0;flex:1"><option value="">Selecciona una copia</option></select>
       <button id="restoreBackup" type="button" disabled>Restaurar</button>
     </div>
-    <p class="muted">Restaurar reemplaza el historial y el estado de esta partida por el guardado seleccionado. El mundo debe conservar el mismo canon y Lorebook. Los demás mundos y partidas no se modifican.</p>
+    <div id="backupPreview" class="muted" aria-live="polite" style="margin-top:8px">Selecciona una copia para validar y ver qué estado contiene antes de restaurar.</div>
+    <p class="muted">La vista previa es de solo lectura. Antes de restaurar se vuelven a comprobar la integridad de SQLite, el mundo, el personaje principal y que no haya un turno en curso.</p>
     <p class="muted">Configura las claves API en el archivo local .env. No las pegues en el chat ni en GitHub.</p>
   </aside>
 </main>
@@ -480,6 +481,7 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}label{font-size:13px;
 const el = id => document.getElementById(id);
 let currentWorld = "";
 let currentSession = "";
+let currentBackupPreview = null;
 let entityNames = {};
 let behaviorEntities = [];
 let lastState = null;
@@ -1509,7 +1511,9 @@ async function refreshBackups() {
   const select = el("backupSelect");
   clearChildren(select);
   addOption(select, "", "Selecciona una copia");
+  currentBackupPreview = null;
   el("restoreBackup").disabled = true;
+  el("backupPreview").textContent = "Selecciona una copia para validar y ver qué estado contiene antes de restaurar.";
   if (!currentSession) return;
   try {
     const result = await api("/api/sessions/" + currentSession + "/backups");
@@ -1521,13 +1525,68 @@ async function refreshBackups() {
         " · " + Math.max(1, Math.round(backup.size_bytes / 1024)) + " KB";
       addOption(select, backup.name, label);
     }
-    el("restoreBackup").disabled = result.backups.length === 0;
+    el("restoreBackup").disabled = true;
+    if (!result.backups.length) {
+      el("backupPreview").textContent = "Todavía no hay copias de seguridad para esta partida.";
+    }
   } catch (err) {
     clearChildren(select);
     addOption(select, "", "No se pudieron leer las copias");
+    el("backupPreview").textContent = "No se pudieron listar las copias de seguridad: " + err.message;
     setStatus("No se pudieron listar las copias de seguridad: " + err.message, false);
   }
 }
+async function loadBackupPreview() {
+  const requestedSession = currentSession;
+  const backupName = el("backupSelect").value;
+  currentBackupPreview = null;
+  el("restoreBackup").disabled = true;
+  if (!requestedSession || !backupName) {
+    el("backupPreview").textContent = "Selecciona una copia para validar y ver qué estado contiene antes de restaurar.";
+    return;
+  }
+  el("backupPreview").textContent = "Comprobando integridad, compatibilidad y contenido de la copia…";
+  try {
+    const result = await api(
+      "/api/sessions/" + requestedSession + "/restore-preview?backup_name=" + encodeURIComponent(backupName)
+    );
+    if (requestedSession !== currentSession || backupName !== el("backupSelect").value) return;
+    const item = result.preview;
+    const minute = Number(item.minute_of_day);
+    const clock = String(Math.floor(minute / 60)).padStart(2, "0") + ":" +
+      String(minute % 60).padStart(2, "0");
+    const counts = item.counts || {};
+    const countSummary = [
+      ["mensajes", counts.messages],
+      ["eventos", counts.events],
+      ["objetos", counts.inventory_items],
+      ["recursos", counts.resources],
+      ["relaciones", counts.relationships],
+      ["agendas de PNJ", counts.session_entity_agendas],
+      ["transmisiones de conocimiento", counts.session_knowledge_transmissions],
+      ["cambios registrados", counts.state_changes]
+    ].map(([label, value]) => label + ": " + Number(value || 0)).join(" · ");
+    const savedAt = item.saved_at ? new Date(item.saved_at).toLocaleString("es-AR") : "fecha no disponible";
+    el("backupPreview").textContent =
+      "Copia compatible y restaurable · Guardada: " + savedAt +
+      " · Día " + item.day + " a las " + clock +
+      " · Ubicación: " + item.current_location + " · " + countSummary;
+    currentBackupPreview = {
+      session_id: requestedSession,
+      backup_name: backupName,
+      day: item.day,
+      minute_of_day: minute,
+      current_location: item.current_location
+    };
+    el("restoreBackup").disabled = false;
+  } catch (err) {
+    if (requestedSession !== currentSession || backupName !== el("backupSelect").value) return;
+    el("backupPreview").textContent = "Esta copia no se puede restaurar con seguridad: " + err.message;
+    currentBackupPreview = null;
+    el("restoreBackup").disabled = true;
+  }
+}
+el("backupSelect").onchange = loadBackupPreview;
 async function loadSession(sessionId) {
   const changedSession = currentSession !== sessionId;
   currentSession = sessionId;
@@ -1944,6 +2003,10 @@ el("backup").onclick = async () => {
     if (!currentSession) throw new Error("Selecciona una partida.");
     const result = await api("/api/sessions/" + currentSession + "/backup", {method:"POST",body:"{}"});
     await refreshBackups();
+    if (result.backup_name) {
+      el("backupSelect").value = result.backup_name;
+      await loadBackupPreview();
+    }
     setStatus("Copia creada: " + (result.backup_name || result.path), true);
   } catch (err) { setStatus(err.message, false); }
 };
@@ -1952,8 +2015,17 @@ el("restoreBackup").onclick = async () => {
     if (!currentSession) throw new Error("Selecciona una partida.");
     const backupName = el("backupSelect").value;
     if (!backupName) throw new Error("Selecciona una copia de seguridad.");
+    if (!currentBackupPreview ||
+        currentBackupPreview.session_id !== currentSession ||
+        currentBackupPreview.backup_name !== backupName) {
+      throw new Error("Primero selecciona una copia y espera a que termine su vista previa.");
+    }
+    const item = currentBackupPreview;
+    const clock = String(Math.floor(item.minute_of_day / 60)).padStart(2, "0") + ":" +
+      String(item.minute_of_day % 60).padStart(2, "0");
     const confirmed = window.confirm(
-      "Se reemplazarán el historial, reloj, ubicación, inventario, recursos, relaciones y poderes de esta partida por el estado del guardado seleccionado. No afecta a otras partidas. ¿Continuar?"
+      "Se restaurará el Día " + item.day + " a las " + clock + " en " + item.current_location +
+      ". Se reemplazarán el historial y el estado de esta partida. La comprobación final se repetirá antes de escribir. ¿Continuar?"
     );
     if (!confirmed) return;
     setStatus("Validando copia y restaurando el estado de la partida…", false);
@@ -1964,6 +2036,7 @@ el("restoreBackup").onclick = async () => {
     preparedManualRequest = null;
     failedRequest = null;
     latestCompletedTurnId = "";
+    currentBackupPreview = null;
     el("retryButton").hidden = true;
     el("messageInput").value = "";
     el("manualPromptText").value = "";
