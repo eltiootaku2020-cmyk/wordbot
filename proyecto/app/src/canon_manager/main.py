@@ -3907,6 +3907,98 @@ def execute_local_command(session_id: str, payload: LocalCommandRequest):
     return {"command": command, "state": state}
 
 
+def _normalize_history_search_text(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", str(value).casefold())
+    return "".join(character for character in decomposed if not unicodedata.combining(character))
+
+
+@app.get("/api/sessions/{session_id}/history-search")
+def search_session_history(session_id: str, q: str, limit: int = 50, offset: int = 0):
+    """Search a single session's stored messages and event descriptions; never changes state."""
+    query = q.strip()
+    if len(query) < 2 or len(query) > 120:
+        raise HTTPException(status_code=422, detail="La búsqueda debe tener entre 2 y 120 caracteres.")
+    if limit < 1 or limit > 100 or offset < 0 or offset > 100000:
+        raise HTTPException(status_code=422, detail="El límite o desplazamiento de búsqueda no es válido.")
+
+    normalized_query = _normalize_history_search_text(query)
+    terms = re.findall(r"[^\W_]+", normalized_query, flags=re.UNICODE)
+    if not terms:
+        raise HTTPException(status_code=422, detail="La búsqueda debe contener al menos una palabra.")
+
+    with database.connection() as conn:
+        if conn.execute("SELECT 1 FROM sessions WHERE id=?", (session_id,)).fetchone() is None:
+            raise HTTPException(status_code=404, detail="Partida no encontrada.")
+        message_rows = conn.execute(
+            "SELECT id,turn_id,turn_index,role,recipient_entity_id,content,generation_status,created_at "
+            "FROM messages WHERE session_id=?",
+            (session_id,)
+        ).fetchall()
+        event_rows = conn.execute(
+            "SELECT e.id,e.turn_id,COALESCE(m.turn_index,0) AS turn_index,e.kind,e.entity_id,"
+            "e.description,e.status,e.created_at "
+            "FROM events e LEFT JOIN messages m ON m.session_id=e.session_id "
+            "AND m.turn_id=e.turn_id AND m.role='user' "
+            "WHERE e.session_id=?",
+            (session_id,)
+        ).fetchall()
+
+    matches = []
+    for row in message_rows:
+        content = str(row["content"] or "")
+        normalized_content = _normalize_history_search_text(content)
+        if all(term in normalized_content for term in terms):
+            matches.append({
+                "type": "message",
+                "id": str(row["id"]),
+                "turn_id": str(row["turn_id"] or ""),
+                "turn_index": int(row["turn_index"] or 0),
+                "role": str(row["role"] or ""),
+                "recipient_entity_id": str(row["recipient_entity_id"] or ""),
+                "status": str(row["generation_status"] or ""),
+                "created_at": str(row["created_at"] or ""),
+                "text": content,
+            })
+
+    for row in event_rows:
+        description = str(row["description"] or "")
+        normalized_description = _normalize_history_search_text(description)
+        if all(term in normalized_description for term in terms):
+            matches.append({
+                "type": "event",
+                "id": str(row["id"]),
+                "turn_id": str(row["turn_id"] or ""),
+                "turn_index": int(row["turn_index"] or 0),
+                "kind": str(row["kind"] or ""),
+                "entity_id": str(row["entity_id"] or ""),
+                "status": str(row["status"] or ""),
+                "created_at": str(row["created_at"] or ""),
+                "text": description,
+            })
+
+    matches.sort(
+        key=lambda item: (
+            item["turn_index"],
+            item["created_at"],
+            1 if item["type"] == "event" else 0,
+            item["id"],
+        ),
+        reverse=True,
+    )
+    total = len(matches)
+    page = matches[offset:offset + limit]
+    next_offset = offset + len(page) if offset + len(page) < total else None
+    return {
+        "session_id": session_id,
+        "query": query,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "next_offset": next_offset,
+        "results": page,
+    }
+
+
 @app.get("/api/sessions/{session_id}/messages")
 def get_messages(session_id: str):
     with database.connection() as conn:

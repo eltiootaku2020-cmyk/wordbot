@@ -114,6 +114,88 @@ def test_restore_preview_describes_selected_backup_without_mutating_session():
         assert invalid.status_code == 422
 
 
+def test_history_search_finds_messages_and_events_with_accent_insensitive_terms_only_in_selected_session():
+    with TestClient(app) as client:
+        seed = client.post("/api/demo/seed", json={}).json()
+        session_id = seed["session_id"]
+        other = client.post(
+            "/api/worlds/start",
+            json={
+                "name": "Otra sesión para búsqueda " + uuid.uuid4().hex,
+                "protagonist_name": "Otra persona",
+                "session_name": "Sesión ajena",
+                "location": "Otra ubicación",
+                "cast": [],
+                "initial_inventory": [],
+            },
+        )
+        assert other.status_code == 200, other.text
+        other_session_id = other.json()["session_id"]
+
+        message_ids = []
+        with database.transaction() as conn:
+            for target_session, turn_id, role, content in [
+                (session_id, "history-search-turn", "user", "Busco el medallón de obsidiana."),
+                (session_id, "history-search-turn", "assistant", "El medallón de obsidiana quedó bajo la torre."),
+                (other_session_id, "other-history-turn", "user", "El medallón de obsidiana está en otra partida."),
+            ]:
+                message_id = uuid.uuid4().hex
+                message_ids.append(message_id)
+                conn.execute(
+                    "INSERT INTO messages(id,session_id,turn_id,client_request_id,turn_index,role,"
+                    "recipient_entity_id,content,provider,generation_status,metadata_json) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        message_id, target_session, turn_id, "history-" + uuid.uuid4().hex,
+                        5, role, "", content, "mock", "complete",
+                        json.dumps({"visibility": "scene", "audience_ids": []}),
+                    ),
+                )
+            event_id = uuid.uuid4().hex
+            conn.execute(
+                "INSERT INTO events(id,session_id,turn_id,external_ref,kind,entity_id,description,"
+                "witnesses_json,status) VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    event_id, session_id, "history-search-turn", "history-medallion",
+                    "clue", "", "El medallón de obsidiana fue visto bajo la torre del norte.",
+                    "[]", "recorded",
+                ),
+            )
+
+        first_page = client.get(
+            f"/api/sessions/{session_id}/history-search",
+            params={"q": "MEDALLON obsidiana", "limit": 2},
+        )
+        assert first_page.status_code == 200, first_page.text
+        data = first_page.json()
+        assert data["total"] == 3
+        assert len(data["results"]) == 2
+        assert data["next_offset"] == 2
+        assert any(item["type"] == "message" for item in data["results"])
+
+        second_page = client.get(
+            f"/api/sessions/{session_id}/history-search",
+            params={"q": "medallon obsidiana", "limit": 2, "offset": 2},
+        )
+        assert second_page.status_code == 200, second_page.text
+        assert len(second_page.json()["results"]) == 1
+        assert second_page.json()["results"][0]["type"] in {"message", "event"}
+
+        isolated = client.get(
+            f"/api/sessions/{other_session_id}/history-search",
+            params={"q": "medallon obsidiana"},
+        )
+        assert isolated.status_code == 200, isolated.text
+        assert isolated.json()["total"] == 1
+        assert isolated.json()["results"][0]["id"] == message_ids[2]
+
+        invalid = client.get(
+            f"/api/sessions/{session_id}/history-search",
+            params={"q": "!!"},
+        )
+        assert invalid.status_code == 422
+
+
 def test_interrupted_turn_is_recovered_without_losing_user_message():
     with TestClient(app) as client:
         seed = client.post("/api/demo/seed", json={}).json()
