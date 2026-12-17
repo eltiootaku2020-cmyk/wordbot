@@ -72,6 +72,8 @@ Este es un prototipo de desarrollo, no una aplicación final endurecida para pro
 
 ## Exportación e importación portable
 
+La interfaz local incluye botones para exportar el mundo seleccionado, exportar la partida seleccionada e importar un ZIP de Word Bot. Después de importar, selecciona la copia creada sin reemplazar el origen.
+
 - Exportar un mundo: `GET /api/worlds/{world_id}/export`.
 - Exportar una partida: `GET /api/sessions/{session_id}/export`.
 - Importar un paquete Word Bot ZIP v1: `POST /api/import` con `Content-Type: application/zip`.
