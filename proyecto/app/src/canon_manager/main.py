@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import io
 import hmac
 import json
 import logging
@@ -8,13 +9,14 @@ import re
 import sqlite3
 import unicodedata
 import uuid
+import zipfile
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -5340,6 +5342,140 @@ RESTORE_REQUIRED_COLUMNS = {
     "state_changes": {"id", "session_id", "turn_id", "external_ref", "entity_id", "field", "operation", "proposed_value_json", "status", "reason"},
     "snapshots": {"id", "session_id", "event_sequence", "state_json"},
 }
+
+
+WORLD_EXPORT_TABLES = (
+    "entities",
+    "lore_entries",
+    "world_timeline_events",
+    "world_map_regions",
+    "world_behavior_catalogs",
+)
+
+
+def _portable_export_filename(prefix: str, label: str, object_id: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", str(label or "")).strip("-.")[:48] or prefix
+    short_id = re.sub(r"[^A-Za-z0-9]", "", str(object_id or ""))[:8] or "export"
+    return f"wordbot-{prefix}-{slug}-{short_id}.zip"
+
+
+def _portable_json_bytes(value: Any) -> bytes:
+    return json.dumps(value, ensure_ascii=False, indent=2, default=str).encode("utf-8")
+
+
+def _build_portable_export(manifest: dict[str, Any], files: dict[str, Any]) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("manifest.json", _portable_json_bytes(manifest))
+        for name, payload in files.items():
+            if name.endswith(".jsonl"):
+                archive.writestr(
+                    name,
+                    "\n".join(
+                        json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=str)
+                        for row in payload
+                    ) + ("\n" if payload else "")
+                )
+            else:
+                archive.writestr(name, _portable_json_bytes(payload))
+    return buffer.getvalue()
+
+
+def _portable_world_data(conn, world_id: str) -> dict[str, Any]:
+    world_row = conn.execute("SELECT * FROM worlds WHERE id=?", (world_id,)).fetchone()
+    if world_row is None:
+        raise HTTPException(status_code=404, detail="Mundo no encontrado.")
+    data: dict[str, Any] = {"world": dict(world_row)}
+    for table in WORLD_EXPORT_TABLES:
+        data[table] = [
+            dict(row) for row in conn.execute(
+                f"SELECT * FROM {table} WHERE world_id=? ORDER BY rowid",
+                (world_id,),
+            ).fetchall()
+        ]
+    return data
+
+
+@app.get("/api/worlds/{world_id}/export")
+def export_world_package(world_id: str):
+    """Download one world's authored content without session data or local secrets."""
+    with database.connection() as conn:
+        world_data = _portable_world_data(conn, world_id)
+    world = world_data["world"]
+    exported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    filenames = ["world.json"]
+    manifest = {
+        "format": "wordbot-portable-export",
+        "format_version": 1,
+        "scope": "world",
+        "exported_at": exported_at,
+        "world_id": world_id,
+        "world_name": world["name"],
+        "files": filenames,
+        "excluded": [".env", "API keys", "app_settings", "sessions", "session runtime data"],
+    }
+    payload = _build_portable_export(manifest, {"world.json": world_data})
+    filename = _portable_export_filename("world", world["name"], world_id)
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+@app.get("/api/sessions/{session_id}/export")
+def export_session_package(session_id: str):
+    """Download one session, its world definition and readable event/message logs."""
+    with database.connection() as conn:
+        session_row_data = conn.execute(
+            "SELECT * FROM sessions WHERE id=?", (session_id,)
+        ).fetchone()
+        if session_row_data is None:
+            raise HTTPException(status_code=404, detail="Partida no encontrada.")
+        session_data: dict[str, Any] = {"session": dict(session_row_data), "tables": {}}
+        for table in RESTORE_SESSION_TABLES:
+            session_data["tables"][table] = [
+                dict(row) for row in conn.execute(
+                    f"SELECT * FROM {table} WHERE session_id=? ORDER BY rowid",
+                    (session_id,),
+                ).fetchall()
+            ]
+        world_data = _portable_world_data(conn, str(session_row_data["world_id"]))
+
+    messages = session_data["tables"]["messages"]
+    events = session_data["tables"]["events"]
+    state_changes = session_data["tables"]["state_changes"]
+    log_files = {
+        "logs/messages.jsonl": messages,
+        "logs/events.jsonl": events,
+        "logs/state_changes.jsonl": state_changes,
+    }
+    filenames = ["world.json", "session.json", *log_files.keys()]
+    exported_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    manifest = {
+        "format": "wordbot-portable-export",
+        "format_version": 1,
+        "scope": "session",
+        "exported_at": exported_at,
+        "world_id": str(session_row_data["world_id"]),
+        "world_name": world_data["world"]["name"],
+        "session_id": session_id,
+        "session_name": session_row_data["name"],
+        "files": filenames,
+        "excluded": [".env", "API keys", "app_settings", "other worlds", "other sessions"],
+        "record_counts": {
+            table: len(rows) for table, rows in session_data["tables"].items()
+        },
+    }
+    files = {"world.json": world_data, "session.json": session_data, **log_files}
+    payload = _build_portable_export(manifest, files)
+    filename = _portable_export_filename("session", session_row_data["name"], session_id)
+    return Response(
+        content=payload,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
 
 
 def _restore_world_signature(conn, world_id: str):
