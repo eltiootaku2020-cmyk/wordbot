@@ -246,6 +246,7 @@ RELATION_AXES = {
 }
 MAX_AUTO_RELATION_DELTA = 3
 MAX_LORE_ENTRIES = 8
+LOREBOOK_STATUS_ORDER = {"confirmed": 0, "rumor": 1, "pending": 2}
 MAX_LORE_CHARS = 4500
 MIN_LORE_CHARS = 500
 MAX_CONFIGURABLE_LORE_CHARS = 12000
@@ -1006,8 +1007,35 @@ def build_context(
     ).fetchall()
     lore_candidates = []
     no_trigger_count = 0
+    omitted_lore_debug = []
     for row in lore_rows:
-        keywords = json.loads(row["keywords_json"])
+        canon_status = str(row["canon_status"] or "").strip().casefold()
+        if canon_status not in LOREBOOK_STATUS_ORDER:
+            reason = (
+                "entrada rechazada; no se incorpora al contexto"
+                if canon_status == "rejected"
+                else f"estado de canon no reconocido ({canon_status or 'vacío'}); se excluye por seguridad"
+            )
+            omitted_lore_debug.append({
+                "title": row["title"], "canon_status": canon_status or "unknown",
+                "reason": reason
+            })
+            continue
+
+        try:
+            keywords = json.loads(row["keywords_json"])
+        except (TypeError, json.JSONDecodeError):
+            omitted_lore_debug.append({
+                "title": row["title"], "canon_status": canon_status,
+                "reason": "palabras clave dañadas; se excluye por seguridad"
+            })
+            continue
+        if not isinstance(keywords, list):
+            omitted_lore_debug.append({
+                "title": row["title"], "canon_status": canon_status,
+                "reason": "palabras clave dañadas; se excluye por seguridad"
+            })
+            continue
         hits = []
         score = 0
         for source in trigger_sources:
@@ -1027,18 +1055,25 @@ def build_context(
                     unique_hits.append(hit)
             lore_candidates.append({
                 "title": row["title"], "content": row["content"],
-                "priority": int(row["priority"]), "canon_status": row["canon_status"],
+                "priority": int(row["priority"]), "canon_status": canon_status,
+                "status_order": LOREBOOK_STATUS_ORDER[canon_status],
                 "score": score, "hits": unique_hits,
                 "chars": len(row["title"]) + len(row["content"])
             })
         else:
             no_trigger_count += 1
 
-    lore_candidates.sort(key=lambda item: (-item["score"], item["priority"], item["title"].casefold()))
+    # Relevance selects the subject; numeric priority ranks entries within that
+    # subject; canon status breaks ties but never upgrades a rumor to a fact.
+    lore_candidates.sort(
+        key=lambda item: (
+            -item["score"], item["priority"], item["status_order"],
+            item["title"].casefold()
+        )
+    )
     lore_budget_chars = get_lore_budget_chars(conn)
     lore = []
     selected_lore_debug = []
-    omitted_lore_debug = []
     lore_chars_used = 0
     for item in lore_candidates:
         if len(lore) >= MAX_LORE_ENTRIES:
