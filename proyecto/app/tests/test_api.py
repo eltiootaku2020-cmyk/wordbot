@@ -255,6 +255,139 @@ def test_backup_restore_preserves_npc_reasoning_map_discovery_and_travel_state()
         assert json.loads(travel_step["result_json"])["advanced"] is True
 
 
+def test_world_export_contains_only_authored_world_data_and_excludes_local_settings():
+    import io
+    import zipfile
+
+    with TestClient(app) as client:
+        seed = client.post("/api/demo/seed", json={}).json()
+        world_id = seed["world_id"]
+        with database.transaction() as conn:
+            conn.execute(
+                "INSERT INTO lore_entries(id,world_id,external_uid,title,keywords_json,content,priority,canon_status) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (uuid.uuid4().hex, world_id, "export-lore", "Entrada exportable", '["puente"]',
+                 "El puente cruza el río.", 10, "confirmed"),
+            )
+            conn.execute(
+                "INSERT INTO world_map_regions(world_id,region_id,map_json,schema_version) VALUES(?,?,?,?)",
+                (world_id, "bosque", '{"bounds":[0,100]}', 1),
+            )
+            conn.execute(
+                "INSERT INTO app_settings(setting_key,value_json) VALUES(?,?) "
+                "ON CONFLICT(setting_key) DO UPDATE SET value_json=excluded.value_json",
+                ("export-test-secret-marker", '"NO_EXPORTAR"'),
+            )
+
+        response = client.get(f"/api/worlds/{world_id}/export")
+        assert response.status_code == 200, response.text
+        assert response.headers["content-type"].startswith("application/zip")
+        assert "attachment;" in response.headers["content-disposition"]
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            names = set(archive.namelist())
+            assert names == {"manifest.json", "world.json"}
+            manifest = json.loads(archive.read("manifest.json"))
+            world = json.loads(archive.read("world.json"))
+        assert manifest["format"] == "wordbot-portable-export"
+        assert manifest["format_version"] == 1
+        assert manifest["scope"] == "world"
+        assert manifest["world_id"] == world_id
+        assert manifest["excluded"] == [
+            ".env", "API keys", "app_settings", "sessions", "session runtime data"
+        ]
+        assert world["world"]["id"] == world_id
+        assert any(entry["external_uid"] == "export-lore" for entry in world["lore_entries"])
+        assert any(region["region_id"] == "bosque" for region in world["world_map_regions"])
+        assert "export-test-secret-marker" not in response.content.decode("latin-1")
+        assert "NO_EXPORTAR" not in response.content.decode("latin-1")
+
+
+def test_session_export_contains_one_session_world_and_jsonl_logs_without_other_sessions_or_settings():
+    import io
+    import zipfile
+
+    with TestClient(app) as client:
+        seed = client.post("/api/demo/seed", json={}).json()
+        session_id, world_id = seed["session_id"], seed["world_id"]
+        other = client.post(
+            "/api/worlds/start",
+            json={
+                "name": "Mundo ajeno " + uuid.uuid4().hex,
+                "protagonist_name": "Otra persona",
+                "session_name": "Partida ajena",
+                "location": "Otra ubicación",
+                "cast": [],
+                "initial_inventory": [],
+            },
+        )
+        assert other.status_code == 200, other.text
+        other_session_id = other.json()["session_id"]
+        with database.transaction() as conn:
+            session = conn.execute("SELECT protagonist_entity_id FROM sessions WHERE id=?", (session_id,)).fetchone()
+            protagonist_id = session["protagonist_entity_id"]
+            message_id = uuid.uuid4().hex
+            conn.execute(
+                "INSERT INTO messages(id,session_id,turn_id,client_request_id,turn_index,role,"
+                "recipient_entity_id,content,provider,generation_status,metadata_json) "
+                "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    message_id, session_id, "export-turn", "export-request-" + uuid.uuid4().hex,
+                    1, "assistant", "", "La puerta se abre.", "mock", "complete",
+                    json.dumps({"visibility": "scene", "audience_ids": [protagonist_id]}),
+                ),
+            )
+            event_id = uuid.uuid4().hex
+            conn.execute(
+                "INSERT INTO events(id,session_id,turn_id,external_ref,kind,entity_id,description,"
+                "witnesses_json,status) VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    event_id, session_id, "export-turn", "export-event", "observation",
+                    protagonist_id, "La puerta se abre.", json.dumps([protagonist_id]), "recorded",
+                ),
+            )
+            conn.execute(
+                "INSERT INTO app_settings(setting_key,value_json) VALUES(?,?) "
+                "ON CONFLICT(setting_key) DO UPDATE SET value_json=excluded.value_json",
+                ("session-export-secret-marker", '"NO_EXPORTAR"'),
+            )
+
+        response = client.get(f"/api/sessions/{session_id}/export")
+        assert response.status_code == 200, response.text
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            names = set(archive.namelist())
+            manifest = json.loads(archive.read("manifest.json"))
+            world = json.loads(archive.read("world.json"))
+            session = json.loads(archive.read("session.json"))
+            exported_messages = [
+                json.loads(line) for line in archive.read("logs/messages.jsonl").decode("utf-8").splitlines()
+            ]
+            exported_events = [
+                json.loads(line) for line in archive.read("logs/events.jsonl").decode("utf-8").splitlines()
+            ]
+
+        assert names == {
+            "manifest.json", "world.json", "session.json",
+            "logs/messages.jsonl", "logs/events.jsonl", "logs/state_changes.jsonl",
+        }
+        assert manifest["scope"] == "session"
+        assert manifest["session_id"] == session_id
+        assert manifest["world_id"] == world_id
+        assert manifest["excluded"] == [
+            ".env", "API keys", "app_settings", "other worlds", "other sessions"
+        ]
+        assert session["session"]["id"] == session_id
+        assert session["tables"]["messages"][0]["id"] == message_id
+        assert session["tables"]["events"][0]["id"] == event_id
+        assert len(exported_messages) == 1
+        assert exported_messages[0]["id"] == message_id
+        assert len(exported_events) == 1
+        assert exported_events[0]["id"] == event_id
+        assert world["world"]["id"] == world_id
+        assert other_session_id not in response.content.decode("latin-1")
+        assert "session-export-secret-marker" not in response.content.decode("latin-1")
+        assert "NO_EXPORTAR" not in response.content.decode("latin-1")
+
+
 def test_restore_accepts_older_backup_without_new_session_tables():
     import sqlite3
 
