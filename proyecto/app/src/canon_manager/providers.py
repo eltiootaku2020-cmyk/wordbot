@@ -35,6 +35,51 @@ Cada evento incluye continuity (booleano) e importance (entero de 1 a 5); usa fa
 """
 
 
+def _safe_usage_count(usage: dict[str, Any], *keys: str) -> int | None:
+    for key in keys:
+        value = usage.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            return value
+    return None
+
+
+def _provider_usage(
+    provider: str,
+    model: str,
+    usage: Any,
+    *,
+    input_keys: tuple[str, ...],
+    output_keys: tuple[str, ...],
+    total_keys: tuple[str, ...],
+) -> dict[str, Any]:
+    """Keep only provider-reported token counts; never estimate missing values."""
+    if not isinstance(usage, dict):
+        return {
+            "status": "unavailable",
+            "provider": provider,
+            "model": model,
+            "reason": "El proveedor no devolvió metadatos de uso.",
+        }
+    input_tokens = _safe_usage_count(usage, *input_keys)
+    output_tokens = _safe_usage_count(usage, *output_keys)
+    total_tokens = _safe_usage_count(usage, *total_keys)
+    if input_tokens is None and output_tokens is None and total_tokens is None:
+        return {
+            "status": "unavailable",
+            "provider": provider,
+            "model": model,
+            "reason": "El proveedor no devolvió contadores de tokens reconocidos.",
+        }
+    return {
+        "status": "reported",
+        "provider": provider,
+        "model": model,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "total_tokens": total_tokens,
+    }
+
+
 class ProviderError(RuntimeError):
     pass
 
@@ -171,6 +216,11 @@ class ManualChatProvider:
 
     def __init__(self, name: str):
         self.name = name
+        self.usage_metadata = {
+            "status": "unavailable",
+            "provider": name,
+            "reason": "El chat web manual no expone métricas de tokens a Word Bot.",
+        }
 
     async def generate(self, payload: dict[str, Any]) -> NarratorResponse:
         raw = str(payload.get("external_response", "")).strip()
@@ -188,6 +238,13 @@ class ManualChatProvider:
 
 class MockProvider:
     name = "mock"
+
+    def __init__(self):
+        self.usage_metadata = {
+            "status": "not_applicable",
+            "provider": self.name,
+            "reason": "El proveedor simulado no consume tokens de un modelo externo.",
+        }
 
     async def generate(self, payload: dict[str, Any]) -> NarratorResponse:
         message = str(payload.get("user_message", "")).strip()
@@ -268,6 +325,10 @@ class OpenAIProvider:
     def __init__(self, api_key: str, model: str):
         self.api_key = api_key
         self.model = model
+        self.usage_metadata: dict[str, Any] = {
+            "status": "unavailable", "provider": self.name, "model": model,
+            "reason": "El proveedor no devolvió métricas de tokens.",
+        }
 
     async def generate(self, payload: dict[str, Any]) -> NarratorResponse:
         if not self.api_key or not self.model:
@@ -299,6 +360,12 @@ class OpenAIProvider:
             detail = response.text[:500]
             raise ProviderError(f"OpenAI API devolvió HTTP {response.status_code}: {detail}")
         data = response.json()
+        self.usage_metadata = _provider_usage(
+            self.name, self.model, data.get("usage"),
+            input_keys=("input_tokens",),
+            output_keys=("output_tokens",),
+            total_keys=("total_tokens",),
+        )
         output_parts = []
         for item in data.get("output", []):
             if item.get("type") != "message":
@@ -323,6 +390,10 @@ class GeminiProvider:
     def __init__(self, api_key: str, model: str):
         self.api_key = api_key
         self.model = model
+        self.usage_metadata: dict[str, Any] = {
+            "status": "unavailable", "provider": self.name, "model": model,
+            "reason": "El proveedor no devolvió métricas de tokens.",
+        }
 
     async def generate(self, payload: dict[str, Any]) -> NarratorResponse:
         if not self.api_key or not self.model:
@@ -344,6 +415,12 @@ class GeminiProvider:
             detail = response.text[:500]
             raise ProviderError(f"Gemini API devolvió HTTP {response.status_code}: {detail}")
         data = response.json()
+        self.usage_metadata = _provider_usage(
+            self.name, self.model, data.get("usageMetadata"),
+            input_keys=("promptTokenCount",),
+            output_keys=("candidatesTokenCount",),
+            total_keys=("totalTokenCount",),
+        )
         candidates = data.get("candidates", [])
         parts = candidates[0].get("content", {}).get("parts", []) if candidates else []
         raw = "\n".join(str(part.get("text", "")) for part in parts).strip()
