@@ -922,16 +922,24 @@ def build_context(
                 message_audience = {row["recipient_entity_id"]}
             if not recipient_id or recipient_id not in message_audience:
                 reason = "el destinatario activo no pertenece a la audiencia privada"
-        elif message_audience:
-            if recipient_id:
+        elif message_visibility == "scene":
+            if not message_audience:
+                reason = "mensaje de escena sin audiencia registrada; se excluye por seguridad"
+            elif recipient_id:
                 if recipient_id not in message_audience:
                     reason = "el destinatario activo no pertenece a la audiencia de escena"
             elif not (message_audience & scene_ids):
                 reason = "la audiencia histórica no coincide con la escena actual"
-        elif not message_visibility and row["recipient_entity_id"]:
-            # Backward compatibility for targeted turns written before audience metadata existed.
-            if not recipient_id or row["recipient_entity_id"] != recipient_id:
-                reason = "mensaje histórico dirigido a otro destinatario"
+        elif not message_visibility:
+            # Backward compatibility is allowed only when the historical row
+            # names one exact recipient. An unscoped row cannot be assumed public.
+            if row["recipient_entity_id"]:
+                if not recipient_id or row["recipient_entity_id"] != recipient_id:
+                    reason = "mensaje histórico dirigido a otro destinatario"
+            else:
+                reason = "mensaje histórico sin audiencia ni destinatario; se excluye por seguridad"
+        else:
+            reason = f"visibilidad histórica desconocida ({message_visibility}); se excluye por seguridad"
 
         if reason:
             excluded_messages_debug.append({
