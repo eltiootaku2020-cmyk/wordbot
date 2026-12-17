@@ -1656,7 +1656,11 @@ async function loadBackupPreview() {
       ["recursos", counts.resources],
       ["relaciones", counts.relationships],
       ["agendas de PNJ", counts.session_entity_agendas],
+      ["regiones exploradas", counts.session_map_states],
+      ["viajes activos/históricos", counts.session_travel_states],
+      ["pasos de viaje", counts.session_travel_steps],
       ["transmisiones de conocimiento", counts.session_knowledge_transmissions],
+      ["razonamientos de PNJ", counts.session_knowledge_reasoning_assessments],
       ["cambios registrados", counts.state_changes]
     ].map(([label, value]) => label + ": " + Number(value || 0)).join(" · ");
     const savedAt = item.saved_at ? new Date(item.saved_at).toLocaleString("es-AR") : "fecha no disponible";
