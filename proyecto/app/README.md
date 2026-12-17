@@ -1,6 +1,8 @@
-# Gestor local de canon — prototipo v0.1
+# Gestor local de canon — prototipo en desarrollo
 
-**Estado de validación:** la CI posterior al merge de PR #14 aprobó **89 pruebas Python** y la comprobación sintáctica JavaScript: [ver resultados](https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/40947007582). Incluye JSON truncado, acciones hipotéticas, cambios contradictorios, restauración tras 100 turnos simulados, migración de presencia, audiencia histórica, privacidad, reintentos/undo protegidos, bloqueo de revisiones durante generación y recuperación de una tarea cancelada. Falta probar el intercambio real en Windows y ejecutar una campaña narrativa con un chat externo.
+**Estado de validación de la cadena actual (17-12-2026):** GitHub Actions aprobó **248 pruebas Python y la comprobación sintáctica JavaScript** en la rama `feat/session-history-search`: [ver resultados](https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50140704948). La cadena incluye las mejoras de búsqueda del historial (PR #66), vista previa de restauración (PR #65) y comparación estricta de testimonios (PR #64). Las tres siguen en PRs borrador y no están fusionadas; este resultado no debe confundirse con una versión ya integrada en `main`.
+
+La validación automatizada usa el proveedor simulado y no implica que se haya completado la instalación manual en Windows, el intercambio real con ChatGPT/Gemini web ni una campaña narrativa externa de 50–100 turnos.
 
 Esta carpeta contiene un primer prototipo ejecutable del flujo local: interfaz de chat en Chromium, base SQLite y narrador simulado por defecto. El proveedor simulado permite probar la persistencia sin clave ni coste. OpenAI y Gemini son opciones externas configurables.
 
@@ -61,9 +63,9 @@ No pegues claves API en una conversación, en GitHub ni en una exportación de L
 
 ## Alcance y limitaciones
 
-Implementado en esta primera versión: interfaz local, base SQLite, importación de Lorebook JSON, recuperación de contexto por palabras clave, narrador simulado, adaptadores API iniciales, registro de mensajes/eventos, propuesta y aprobación/rechazo de cambios, reloj básico, historial de usos de Eco y copia de seguridad.
+Implementado en la cadena actual de desarrollo: interfaz local, SQLite, importación de Lorebook JSON, contexto con presupuesto configurable en caracteres e inspector, modo manual de ChatGPT/Gemini web, adaptadores API iniciales, eventos y cambios con aprobación, reloj, inventario, relaciones, poderes, mapa geométrico, desplazamientos, agendas autónomas de NPC, observaciones ambientales con aprobación, conocimiento individual, procedencia de testimonios/rumores, correcciones, comparaciones, copias/restauración con vista previa y búsqueda de mensajes/eventos antiguos.
 
-Todavía incompleto: validación exhaustiva de movimientos y acciones físicas, editor completo de mundos/entidades, restauración visual con vista previa, selección semántica avanzada, comprobación de todos los cambios de canon y prueba manual de la interfaz en Windows. Las operaciones cotidianas de bajo riesgo se validan según el mensaje del usuario; los cambios ambiguos, contradictorios o de alto impacto quedan pendientes. Las llamadas reales a APIs no son necesarias para el modo manual.
+Todavía incompleto o sin validación final: resolución exhaustiva de conflictos entre prioridades del Lorebook, revisión de todos los registros históricos sin audiencia, exportación portable de mundos/partidas/logs, medición real de tokens/costes por proveedor, prueba manual de instalación/interfaz en Windows/Chromium y campaña real de 50–100 intercambios con ChatGPT/Gemini web. La selección semántica avanzada de Lorebook y RAG no se consideran requisitos hasta que una prueba demuestre su necesidad. Las mejoras de la cadena actual siguen en PRs borrador y no constituyen una versión integrada.
 
 Este es un prototipo de desarrollo, no una aplicación final endurecida para producción. Ejecuta solo en tu propio PC y no expongas el servidor a Internet.
 
