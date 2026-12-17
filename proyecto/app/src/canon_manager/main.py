@@ -5500,6 +5500,82 @@ def list_session_backups(session_id: str):
     return {"backups": backups[:50]}
 
 
+@app.get("/api/sessions/{session_id}/restore-preview")
+def preview_session_backup(session_id: str, backup_name: str):
+    """Validate a selected backup and describe it without changing the active session."""
+    if Path(backup_name).name != backup_name:
+        raise HTTPException(status_code=422, detail="Selecciona una copia de la lista; no se aceptan rutas externas.")
+
+    backups_dir = (database.path.parent / "backups").resolve()
+    expected_prefix = f"backup-{session_id}-"
+    if not backup_name.startswith(expected_prefix) or not backup_name.endswith(".sqlite3"):
+        raise HTTPException(status_code=422, detail="La copia seleccionada no pertenece a esta partida.")
+
+    backup_path = (backups_dir / backup_name).resolve()
+    if backup_path.parent != backups_dir or not backup_path.is_file():
+        raise HTTPException(status_code=404, detail="No se encontró la copia seleccionada.")
+
+    # Preview only reports a restore as possible when its session identity and world
+    # canon still match. The restore endpoint repeats these checks inside its transaction.
+    with database.connection() as conn:
+        active_session = session_row(conn, session_id)
+        if active_session is None:
+            raise HTTPException(status_code=404, detail="Partida no encontrada.")
+        in_progress = conn.execute(
+            "SELECT 1 FROM messages WHERE session_id=? AND role='user' "
+            "AND generation_status='processing' LIMIT 1",
+            (session_id,)
+        ).fetchone()
+        if in_progress:
+            raise HTTPException(
+                status_code=409,
+                detail="No se puede previsualizar una restauración mientras hay un turno en curso."
+            )
+        active_world_signature = _restore_world_signature(conn, active_session["world_id"])
+
+    backup_session, backup_world_signature, table_rows = _read_session_backup(backup_path, session_id)
+    if (
+        active_session["world_id"] != backup_session["world_id"]
+        or active_session["protagonist_entity_id"] != backup_session["protagonist_entity_id"]
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="La copia pertenece a otra versión de la partida o a otro protagonista; no se puede restaurar."
+        )
+    if active_world_signature != backup_world_signature:
+        raise HTTPException(
+            status_code=409,
+            detail="El canon, los personajes, el Lorebook o la cronología cambiaron desde la copia; no se puede restaurar con seguridad."
+        )
+
+    counts = {
+        "messages": len(table_rows["messages"]),
+        "events": len(table_rows["events"]),
+        "inventory_items": len(table_rows["inventory_items"]),
+        "resources": len(table_rows["resources"]),
+        "relationships": len(table_rows["relationships"]),
+        "session_presence": len(table_rows["session_presence"]),
+        "session_entity_agendas": len(table_rows["session_entity_agendas"]),
+        "session_knowledge_transmissions": len(table_rows["session_knowledge_transmissions"]),
+        "session_knowledge_corrections": len(table_rows["session_knowledge_corrections"]),
+        "session_environment_observations": len(table_rows["session_environment_observations"]),
+        "state_changes": len(table_rows["state_changes"]),
+        "snapshots": len(table_rows["snapshots"]),
+    }
+    return {
+        "session_id": session_id,
+        "restorable": True,
+        "preview": {
+            "backup_name": backup_name,
+            "saved_at": backup_session["updated_at"],
+            "day": int(backup_session["day"]),
+            "minute_of_day": int(backup_session["minute_of_day"]),
+            "current_location": backup_session["current_location"],
+            "counts": counts,
+        },
+    }
+
+
 @app.post("/api/sessions/{session_id}/restore")
 def restore_session_backup(session_id: str, payload: SessionRestoreRequest):
     if payload.confirmation != "RESTAURAR":
