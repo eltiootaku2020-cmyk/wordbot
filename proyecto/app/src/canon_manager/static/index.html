@@ -368,6 +368,16 @@ hr{border:0;border-top:1px solid var(--line);margin:14px 0}label{font-size:13px;
       <input id="loreFile" type="file" accept=".json,application/json" style="max-width:230px">
       <button id="importLore">Importar</button>
     </div>
+    <details id="historySearch" class="setup">
+      <summary>Buscar en conversaciones anteriores y acontecimientos</summary>
+      <p class="muted">Busca en todos los mensajes y eventos guardados de esta partida. Ignora mayúsculas y acentos; todos los términos deben aparecer. La búsqueda no cambia el estado ni el conocimiento de los personajes.</p>
+      <form id="historySearchForm" class="toolbar">
+        <input id="historySearchInput" type="search" minlength="2" maxlength="120" required
+          placeholder="Ej.: medallón obsidiana" style="flex:1;min-width:180px">
+        <button type="submit">Buscar</button>
+      </form>
+      <div id="historySearchResults" aria-live="polite" class="muted">Todavía no se ha realizado una búsqueda.</div>
+    </details>
     <div id="chat" aria-live="polite"></div>
     <form id="sendForm">
       <textarea id="messageInput" required maxlength="8000" placeholder="Escribe tu acción o diálogo… (por ejemplo: Hola, linda)"></textarea>
@@ -696,6 +706,89 @@ async function refreshSessions() {
   if (currentSession && sessions.some(s => s.id === currentSession)) el("sessionSelect").value = currentSession;
   if (el("sessionSelect").value) await loadSession(el("sessionSelect").value);
 }
+async function runHistorySearch(query, offset = 0, append = false) {
+  const requestedSession = currentSession;
+  const cleanQuery = String(query || "").trim();
+  if (!requestedSession) throw new Error("Selecciona una partida.");
+  if (cleanQuery.length < 2 || cleanQuery.length > 120) {
+    throw new Error("La búsqueda debe tener entre 2 y 120 caracteres.");
+  }
+  const container = el("historySearchResults");
+  if (!append) {
+    clearChildren(container);
+    container.textContent = "Buscando en el historial guardado…";
+  } else {
+    const previousMore = container.querySelector("[data-history-more]");
+    if (previousMore) previousMore.remove();
+  }
+  try {
+    const data = await api(
+      "/api/sessions/" + requestedSession + "/history-search?q=" + encodeURIComponent(cleanQuery) +
+      "&limit=30&offset=" + String(offset)
+    );
+    if (requestedSession !== currentSession) return;
+    if (!append) {
+      clearChildren(container);
+      const summary = document.createElement("p");
+      summary.textContent = data.total + " coincidencia(s) para «" + cleanQuery + "».";
+      container.appendChild(summary);
+    }
+    if (!data.results.length && !append) {
+      const empty = document.createElement("p");
+      empty.textContent = "No se encontraron mensajes ni acontecimientos con todos esos términos.";
+      container.appendChild(empty);
+    }
+    for (const result of data.results) {
+      const card = document.createElement("div");
+      card.className = "history-search-result";
+      card.style.borderTop = "1px solid var(--border)";
+      card.style.padding = "8px 0";
+      const heading = document.createElement("strong");
+      if (result.type === "message") {
+        const role = result.role === "user" ? "Tú" : result.role === "assistant" ? "Narrador" : "Sistema";
+        heading.textContent = "Turno " + result.turn_index + " · " + role +
+          (result.status === "undone" ? " · Anulado" : result.status === "failed" ? " · Interrumpido" : "");
+      } else {
+        heading.textContent = "Turno " + result.turn_index + " · Evento: " + (result.kind || "sin tipo") +
+          " · " + (result.status || "sin estado");
+      }
+      const meta = document.createElement("p");
+      meta.className = "muted";
+      const date = result.created_at ? new Date(result.created_at) : null;
+      meta.textContent = date && Number.isFinite(date.getTime()) ? date.toLocaleString("es-AR") : "Fecha no disponible";
+      const body = document.createElement("p");
+      body.textContent = result.text || "";
+      body.style.whiteSpace = "pre-wrap";
+      body.style.overflowWrap = "anywhere";
+      card.append(heading, meta, body);
+      container.appendChild(card);
+    }
+    if (data.next_offset !== null && data.next_offset !== undefined) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.dataset.historyMore = "true";
+      more.textContent = "Cargar más resultados";
+      more.onclick = () => runHistorySearch(cleanQuery, data.next_offset, true);
+      container.appendChild(more);
+    }
+  } catch (err) {
+    if (requestedSession !== currentSession) return;
+    if (!append) clearChildren(container);
+    const error = document.createElement("p");
+    error.textContent = "No se pudo buscar en el historial: " + err.message;
+    container.appendChild(error);
+  }
+}
+el("historySearchForm").onsubmit = async event => {
+  event.preventDefault();
+  try {
+    await runHistorySearch(el("historySearchInput").value);
+  } catch (err) {
+    el("historySearchResults").textContent = err.message;
+  }
+};
+
+
 async function loadMessages() {
   if (!currentSession) return;
   const messages = await api("/api/sessions/" + currentSession + "/messages");
@@ -1597,6 +1690,8 @@ async function loadSession(sessionId) {
     return;
   }
   if (changedSession) {
+    el("historySearchInput").value = "";
+    el("historySearchResults").textContent = "Todavía no se ha realizado una búsqueda.";
     preparedManualRequest = null;
     failedRequest = null;
     el("retryButton").hidden = true;
