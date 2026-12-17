@@ -598,6 +598,67 @@ def test_restore_accepts_older_backup_without_new_session_tables():
                 assert count == 0
 
 
+def test_session_usage_summary_aggregates_only_reported_tokens_and_separates_unknown_calls():
+    with TestClient(app) as client:
+        seed = client.post("/api/demo/seed", json={}).json()
+        session_id = seed["session_id"]
+        with database.transaction() as conn:
+            rows = [
+                ("openai", {
+                    "provider_usage": {
+                        "status": "reported", "provider": "openai", "model": "gpt-test",
+                        "input_tokens": 120, "output_tokens": 45, "total_tokens": 165,
+                    }
+                }),
+                ("gemini", {
+                    "provider_usage": {
+                        "status": "reported", "provider": "gemini", "model": "gemini-test",
+                        "input_tokens": 80, "output_tokens": 20, "total_tokens": 100,
+                    }
+                }),
+                ("chatgpt_web", {
+                    "provider_usage": {
+                        "status": "unavailable", "provider": "chatgpt_web",
+                        "reason": "manual web mode",
+                    }
+                }),
+                ("mock", {
+                    "provider_usage": {
+                        "status": "not_applicable", "provider": "mock",
+                    }
+                }),
+                ("legacy", {}),
+            ]
+            for index, (provider_name, metadata) in enumerate(rows):
+                conn.execute(
+                    "INSERT INTO messages(id,session_id,turn_id,client_request_id,turn_index,role,"
+                    "recipient_entity_id,content,provider,generation_status,metadata_json) "
+                    "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        uuid.uuid4().hex, session_id, f"usage-turn-{index}",
+                        f"usage-request-{index}", index + 1, "assistant", "",
+                        "Respuesta de prueba.", provider_name, "complete",
+                        json.dumps(metadata),
+                    ),
+                )
+
+        response = client.get(f"/api/sessions/{session_id}/usage")
+        assert response.status_code == 200, response.text
+        summary = response.json()
+        assert summary["assistant_calls"] == 5
+        assert summary["reported_calls"] == 2
+        assert summary["unavailable_calls"] == 1
+        assert summary["not_applicable_calls"] == 1
+        assert summary["legacy_untracked_calls"] == 1
+        assert summary["input_tokens"] == 200
+        assert summary["output_tokens"] == 65
+        assert summary["total_tokens"] == 265
+        assert summary["by_provider"]["openai"]["total_tokens"] == 165
+        assert summary["by_provider"]["gemini"]["total_tokens"] == 100
+        assert "cost" not in summary
+        assert client.get("/api/sessions/missing/usage").status_code == 404
+
+
 def test_history_search_finds_messages_and_events_with_accent_insensitive_terms_only_in_selected_session():
     with TestClient(app) as client:
         seed = client.post("/api/demo/seed", json={}).json()
