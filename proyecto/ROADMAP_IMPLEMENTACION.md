@@ -1,4 +1,4 @@
-# Roadmap de implementación — gestor local v0.1
+# Roadmap de implementación — gestor local (auditoría 2026-12-17)
 
 La CI posterior al merge de PR #14 aprobó 89 pruebas Python en Linux/Python 3.12 y comprobó sintaxis JavaScript: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/40947007582.
 
@@ -48,8 +48,9 @@ Criterio de salida: un cambio sólo se aplica si tiene una causa válida; el mis
 - [x] Importar Lorebook JSON compatible con SpicyChat; exportación de mundos y partidas sigue pendiente.
 - [x] Activar fichas por palabras clave, nombres de participantes y lugar; falta ampliar y probar selección.
 - [ ] Resolver conflictos de prioridades y estados canon/pendiente/rumor.
-- [ ] Añadir búsqueda de eventos/diálogos antiguos.
-- [ ] Definir un presupuesto de tokens configurable y mostrar qué se envió al modelo.
+- [x] Añadir búsqueda de eventos y diálogos antiguos por términos, con paginación y aislamiento por partida (PR #66; CI: 248 pruebas).
+- [x] Definir un presupuesto configurable de contexto en caracteres y mostrar la selección enviada al modelo mediante el inspector.
+- [ ] Medir tokens exactos por proveedor; el presupuesto en caracteres no equivale a una tokenización real.
 
 Criterio de salida: el programa envía solo el lore necesario y no convierte un rumor en hecho.
 
@@ -57,8 +58,8 @@ Criterio de salida: el programa envía solo el lore necesario y no convierte un 
 - [x] Crear copia SQLite consistente.
 - [x] Snapshot preturno automático enlazado a turno.
 - [x] Undo del último turno completado desde la interfaz/API: restaura estado y conserva la versión anulada como auditoría.
-- [ ] Restauración visual de una copia SQLite completa.
-- [ ] Restauración con vista previa.
+- [x] Restauración visual de una copia SQLite completa desde la interfaz local.
+- [x] Restauración con vista previa de fecha, reloj, ubicación y recuentos, con validación de integridad y compatibilidad antes de habilitar el botón (PR #65).
 - [x] Registrar cambios aceptados, pendientes y rechazados.
 - [x] Reintento controlado para JSON inválido/truncado; la respuesta corregida reutiliza el mismo request_id sin duplicar el turno.
 - [x] CI: 83 pruebas Python y sintaxis JavaScript aprobadas en modo simulado/manual-input, sin llamadas API pagas: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/40939319271.
@@ -71,14 +72,14 @@ Criterio de salida: el estado, mensajes y recursos sobreviven al cierre; se pued
 - [x] Implementar adaptadores iniciales para OpenAI y Gemini; validación real pendiente.
 - [ ] Medición de tokens/coste cuando el proveedor lo exponga.
 - [ ] Exportación de mundo, partida y logs.
-- [ ] Panel para aprobar cambios pendientes.
+- [x] Panel básico para revisar y aprobar/rechazar cambios y eventos pendientes desde la interfaz.
 - [ ] Importar la Lorebook actual de Isekai sin Destino como banco de prueba.
 - [ ] Evaluar memoria semántica, RAG o grafo temporal solo si las pruebas muestran necesidad.
 
 ## Estado de los hitos
 
 - **Comprobado por CI:** SQLite, backup, validación Pydantic, normalización del esquema, narrador simulado, turno API de extremo a extremo, reintentos idempotentes, aprobación/rechazo de eventos y creación atómica de mundos con reparto e inventario inicial.
-- **No comprobado todavía:** ejecución manual en Windows con chats web reales, compatibilidad de cambios de presencia/datos históricos, restauración visual con vista previa y campaña narrativa de 50–100 turnos con un chat externo. La CI sí comprueba 100 turnos breves simulados y restauración exacta de la base. Las llamadas reales API y sus tokens/costes son una validación opcional distinta.
+- **No comprobado todavía:** ejecución manual en Windows/Chromium con chats web reales, revisión de todas las variantes históricas de audiencia y campaña narrativa de 50–100 turnos con un chat externo. La restauración con vista previa y la búsqueda histórica ya tienen pruebas automatizadas en la cadena de PRs #65–#66. La CI también comprueba 100 turnos breves simulados y restauración exacta de la base. Las llamadas reales API y sus tokens/costes son una validación opcional distinta.
 
 ## Prioridad práctica
 
@@ -143,7 +144,7 @@ Esta sección distingue implementado de pendiente. No marcar como terminado nada
 **Criterio parcial alcanzado:** restauración de inventario, recursos y reloj, auditoría y orden de undo cubiertos por CI. Quedan escenarios de campaña larga y prueba manual de la interfaz.
 
 ### Prioridad P4 — Pruebas de integración reales y de larga duración
-- [x] CI Linux: 83 pruebas Python
+- [x] CI Linux: 248 pruebas Python en la cadena actual de PRs #64–#66 (17-12-2026): https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50140704948
 - [x] CI de compatibilidad de presencia histórica y restauración de backups sin `presence_status`.
 - [ ] Ejecutar la instalación desde cero en Windows/Chromium.
 - [ ] Probar manualmente en Windows el flujo completo con el chat web normal de ChatGPT y con Gemini.
@@ -209,7 +210,8 @@ CI aprobada con 83 pruebas Python y sintaxis JavaScript: https://github.com/elti
 - [x] Los mensajes antiguos sin `visibility/audience_ids` que conservan `recipient_entity_id` se limitan a ese destinatario.
 - [x] Eventos sin mensaje fuente resoluble y sin testigos se excluyen del contexto del modelo; queda diagnóstico y los registros siguen en la base para auditoría.
 - [x] La prueba de recuperación de eventos por relevancia usa testigos explícitos; la selección por relevancia no relaja el control de audiencia.
-- [ ] Revisar variantes históricas no cubiertas, restauración visual con vista previa, prueba manual Windows/Chromium y campaña narrativa real de 50–100 turnos.
+- [ ] Revisar variantes históricas no cubiertas, prueba manual Windows/Chromium y campaña narrativa real de 50–100 turnos.
+- [x] Restauración visual con vista previa completada después de esta actualización histórica (PR #65; CI de la rama superior).
 
 
 ## Actualización — 29-10-2026, privacidad durante undo/regeneración (PR #8)
@@ -219,7 +221,8 @@ CI aprobada con 83 pruebas Python y sintaxis JavaScript: https://github.com/elti
 - [x] Prueba combinada de turno privado → undo → regeneración con el mismo `request_id`.
 - [x] Verificar que un personaje ajeno no reciba la narración ni el evento confidencial antes del undo, después del undo o después de regenerar.
 - [x] Verificar que el destinatario original conserva acceso al diálogo privado regenerado y que el evento anulado queda en auditoría.
-- [ ] Prueba manual Windows/Chromium con ChatGPT/Gemini web; restauración visual con vista previa; campaña narrativa real de 50–100 turnos con reinicio/restauración.
+- [ ] Prueba manual Windows/Chromium con ChatGPT/Gemini web y campaña narrativa real de 50–100 turnos con reinicio/restauración.
+- [x] Restauración visual con vista previa añadida posteriormente en PR #65.
 
 
 ## Actualización — 29-10-2026, reintentos con snapshots obsoletos (PR #9 y PR #10)
@@ -259,3 +262,38 @@ CI aprobada con 83 pruebas Python y sintaxis JavaScript: https://github.com/elti
 - [x] Bloquear las revisiones de cambios/eventos mientras hay una generación activa (PR #13).
 - [x] CI posterior al merge: 89 pruebas Python y sintaxis JavaScript aprobadas, con una advertencia no bloqueante de Starlette/httpx: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/40947007582.
 - [ ] Prueba manual Windows/Chromium con ChatGPT/Gemini web y campaña real de 50–100 turnos con reinicio/copia/restauración.
+
+
+---
+
+## Auditoría de cierre — 17-12-2026
+
+Esta sección actualiza el estado real de las fases antiguas. Las notas de 29-10-2026 y los recuentos de 83/89 pruebas que aparecen arriba son registros históricos, no el estado de la versión actual.
+
+### Estado comprobado en la cadena actual
+
+La última rama validada es `feat/session-history-search`, con **248 pruebas aprobadas, 0 fallidas** y comprobación de sintaxis JavaScript en GitHub Actions: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50140704948.
+
+Mejoras recientes:
+- PR #64: comparación estricta de testimonios coincidentes; solo normaliza minúsculas y espacios, sin borrar diferencias de acentos, puntuación o caracteres Unicode compatibles.
+- PR #65: vista previa de restauración. Comprueba SQLite, esquema, identidad de sesión/protagonista y versión del mundo antes de mostrar la copia como restaurable.
+- PR #66: búsqueda local de mensajes y acontecimientos antiguos, con paginación, búsqueda sin distinción de mayúsculas/acentos y aislamiento por partida.
+
+La cadena está ordenada por dependencias: #66 parte de #65; #65 parte de #64; #64 continúa #63 y las mejoras previas de conocimiento de PNJ. Estas PR siguen abiertas en borrador y no están fusionadas. **No se deben contar como integradas en `main` ni en una versión distribuible.** La rama `main` se mantiene intacta según la política del proyecto.
+
+### Pendientes que todavía impiden declarar Word Bot al 100%
+
+1. **Integración ordenada:** revisión final de la cadena de PRs y resolución de cualquier conflicto entre ramas. No fusionar ninguna PR ni modificar `main` sin autorización explícita.
+2. **Compatibilidad histórica y privacidad:** auditar variantes antiguas de mensajes/eventos que carecen de metadatos de audiencia; mantener el aislamiento por personaje en migraciones y restauraciones.
+3. **Reglas de Lorebook:** definir y probar prioridad entre canon confirmado, contenido pendiente, rumores, retractaciones y correcciones cuando varias fichas compiten.
+4. **Exportación portable:** exportar mundos, partidas y registros/logs en un formato documentado que no incluya claves API ni `.env`. La copia SQLite actual es un respaldo íntegro de base de datos, no sustituye por sí sola a un paquete portable de mundo/partida.
+5. **Telemetría de proveedores:** registrar uso de tokens y coste cuando OpenAI/Gemini lo devuelvan; en el puente manual con chats web no se debe inventar ni prometer acceso a esas métricas.
+6. **Prueba real en Windows/Chromium:** instalar desde cero, ejecutar la interfaz y probar copiar/pegar, undo, backup y restore en el PC de destino.
+7. **Campaña externa larga:** ejecutar 50–100 intercambios reales mediante el flujo manual de ChatGPT y Gemini, variando escenas privadas/grupales, viajes, inventario, relaciones, rumores, correcciones, interrupciones y restauraciones.
+8. **Documentación de entrega:** actualizar las instrucciones de instalación y recuperación cuando la prueba manual encuentre diferencias.
+
+### Criterios para declarar el 100%
+
+Word Bot se podrá declarar terminado cuando: (a) la cadena aprobada esté consolidada en una única rama de trabajo coherente; (b) la CI completa pase desde esa cabeza; (c) las auditorías de privacidad histórica y prioridad de Lorebook estén cerradas; (d) exista exportación portable y restauración probada; y (e) se documenten los resultados reales de Windows/Chromium y la campaña externa de 50–100 turnos.
+
+El conteo de pruebas automáticas, por alto que sea, no sustituye las pruebas manuales. La memoria semántica/RAG queda aplazada: solo se añadirá si las pruebas revelan una necesidad concreta. El generador de bots para JanitorAI es una extensión opcional posterior, no un requisito del motor narrativo central.

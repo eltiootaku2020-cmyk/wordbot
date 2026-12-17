@@ -1,6 +1,8 @@
-# Gestor local de canon — prototipo v0.1
+# Gestor local de canon — prototipo en desarrollo
 
-**Estado de validación:** la CI posterior al merge de PR #14 aprobó **89 pruebas Python** y la comprobación sintáctica JavaScript: [ver resultados](https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/40947007582). Incluye JSON truncado, acciones hipotéticas, cambios contradictorios, restauración tras 100 turnos simulados, migración de presencia, audiencia histórica, privacidad, reintentos/undo protegidos, bloqueo de revisiones durante generación y recuperación de una tarea cancelada. Falta probar el intercambio real en Windows y ejecutar una campaña narrativa con un chat externo.
+**Estado de validación de la cadena actual (17-12-2026):** GitHub Actions aprobó **248 pruebas Python y la comprobación sintáctica JavaScript** en la rama `feat/session-history-search`: [ver resultados](https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50140704948). La cadena incluye las mejoras de búsqueda del historial (PR #66), vista previa de restauración (PR #65) y comparación estricta de testimonios (PR #64). Las tres siguen en PRs borrador y no están fusionadas; este resultado no debe confundirse con una versión ya integrada en `main`.
+
+La validación automatizada usa el proveedor simulado y no implica que se haya completado la instalación manual en Windows, el intercambio real con ChatGPT/Gemini web ni una campaña narrativa externa de 50–100 turnos.
 
 Esta carpeta contiene un primer prototipo ejecutable del flujo local: interfaz de chat en Chromium, base SQLite y narrador simulado por defecto. El proveedor simulado permite probar la persistencia sin clave ni coste. OpenAI y Gemini son opciones externas configurables.
 
@@ -61,29 +63,29 @@ No pegues claves API en una conversación, en GitHub ni en una exportación de L
 
 ## Alcance y limitaciones
 
-Implementado en esta primera versión: interfaz local, base SQLite, importación de Lorebook JSON, recuperación de contexto por palabras clave, narrador simulado, adaptadores API iniciales, registro de mensajes/eventos, propuesta y aprobación/rechazo de cambios, reloj básico, historial de usos de Eco y copia de seguridad.
+Implementado en la cadena actual de desarrollo: interfaz local, SQLite, importación de Lorebook JSON, contexto con presupuesto configurable en caracteres e inspector, modo manual de ChatGPT/Gemini web, adaptadores API iniciales, eventos y cambios con aprobación, reloj, inventario, relaciones, poderes, mapa geométrico, desplazamientos, agendas autónomas de NPC, observaciones ambientales con aprobación, conocimiento individual, procedencia de testimonios/rumores, correcciones, comparaciones, copias/restauración con vista previa y búsqueda de mensajes/eventos antiguos.
 
-Todavía incompleto: validación exhaustiva de movimientos y acciones físicas, editor completo de mundos/entidades, restauración visual con vista previa, selección semántica avanzada, comprobación de todos los cambios de canon y prueba manual de la interfaz en Windows. Las operaciones cotidianas de bajo riesgo se validan según el mensaje del usuario; los cambios ambiguos, contradictorios o de alto impacto quedan pendientes. Las llamadas reales a APIs no son necesarias para el modo manual.
+Todavía incompleto o sin validación final: resolución exhaustiva de conflictos entre prioridades del Lorebook, revisión de todos los registros históricos sin audiencia, exportación portable de mundos/partidas/logs, medición real de tokens/costes por proveedor, prueba manual de instalación/interfaz en Windows/Chromium y campaña real de 50–100 intercambios con ChatGPT/Gemini web. La selección semántica avanzada de Lorebook y RAG no se consideran requisitos hasta que una prueba demuestre su necesidad. Las mejoras de la cadena actual siguen en PRs borrador y no constituyen una versión integrada.
 
 Este es un prototipo de desarrollo, no una aplicación final endurecida para producción. Ejecuta solo en tu propio PC y no expongas el servidor a Internet.
 
 
 ## Validación automática
 
-Nota histórica: las ejecuciones de 15, 38, 73, 79, 81 y 82 pruebas pertenecen a revisiones anteriores. La más reciente aprobó 83 pruebas Python y sintaxis JavaScript: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/40939319271. Ninguna sustituye la prueba manual en Windows.
+Nota histórica: las ejecuciones de 15, 38, 73, 79, 81, 82, 83 y 89 pruebas pertenecen a revisiones anteriores. La cadena actual (#64–#66) aprobó 248 pruebas Python y sintaxis JavaScript: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50140704948. Ninguna CI sustituye la prueba manual en Windows.
 
 ## Hallazgos importantes antes de una campaña larga
 
 - **Privacidad básica implementada y probada en CI:** el selector permite escena/grupo o privado con destinatario; mensajes y eventos se filtran por audiencia/testigos. La comprobación actual aún necesita una prueba manual en Windows para los flujos visuales.
 - Las operaciones de inventario y movimiento se validan localmente; las compras requieren acción afirmativa, coste y saldo suficiente. En datos heredados, los mensajes dirigidos conservan el límite por destinatario y los eventos sin fuente ni testigos no se incluyen en el prompt.
-- Faltan prueba manual de edición/undo e intercambio copiar/pegar en Windows, restauración visual con vista previa, revisión de otras variantes históricas y campaña narrativa real de 50–100 turnos. CI comprueba el aislamiento privado durante undo/regeneración con proveedor simulado; no sustituye la campaña real.
+- Faltan prueba manual de edición/undo e intercambio copiar/pegar en Windows, revisión de otras variantes históricas y campaña narrativa real de 50–100 turnos. La restauración visual con vista previa ya está implementada y probada en la PR #65. CI comprueba el aislamiento privado durante undo/regeneración con proveedor simulado; no sustituye la campaña real.
 
 No expongas el servidor a Internet: el prototipo está pensado para ejecutarse solo en el PC.
 
 
 ## Qué valida la CI actual
 
-La CI posterior al merge de PR #14 aprobó 89 pruebas Python y sintaxis JavaScript: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/40947007582. Incluye el preset de 77 entradas, JSON truncado, restauración tras 100 turnos simulados, compatibilidad de presencia/audiencia histórica, privacidad, reintentos/undo protegidos, concordancia de versión UI/JSON, bloqueo de revisiones durante generación y recuperación al cancelar el proveedor. La CI usa proveedor simulado; no usa respuestas reales de chats web, no demuestra el intercambio manual en Windows ni mide tokens/coste de API.
+La CI posterior al merge de PR #14 aprobó 89 pruebas Python y sintaxis JavaScript; ese resultado es histórico: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/40947007582. La validación más reciente de la cadena (#64–#66) aprobó 248 pruebas: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50140704948. La CI usa proveedor simulado; no usa respuestas reales de chats web, no demuestra el intercambio manual en Windows ni mide tokens/coste de API.
 
 Limitaciones conocidas:
 - Las compras se cobran dentro de `InventoryOperation acquire`; no debe emitirse además un `ResourceOperation spend` duplicado para ese evento.
