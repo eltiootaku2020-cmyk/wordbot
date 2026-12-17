@@ -78,6 +78,42 @@ def test_backup_endpoint_creates_a_copy():
         assert Path(data["path"]).exists()
 
 
+
+def test_restore_preview_describes_selected_backup_without_mutating_session():
+    with TestClient(app) as client:
+        seed = client.post("/api/demo/seed", json={}).json()
+        session_id = seed["session_id"]
+        backup = client.post(f"/api/sessions/{session_id}/backup", json={})
+        assert backup.status_code == 200, backup.text
+        backup_name = backup.json()["backup_name"]
+
+        before = client.get(f"/api/sessions/{session_id}/state").json()
+        response = client.get(
+            f"/api/sessions/{session_id}/restore-preview",
+            params={"backup_name": backup_name},
+        )
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["restorable"] is True
+        assert payload["session_id"] == session_id
+        assert payload["preview"]["backup_name"] == backup_name
+        assert payload["preview"]["day"] == before["state"]["day"]
+        assert payload["preview"]["minute_of_day"] == before["state"]["minute_of_day"]
+        assert payload["preview"]["current_location"] == before["state"]["location"]
+        assert payload["preview"]["counts"]["messages"] == len(
+            client.get(f"/api/sessions/{session_id}/messages").json()
+        )
+        assert payload["preview"]["counts"]["inventory_items"] >= 0
+        after = client.get(f"/api/sessions/{session_id}/state").json()
+        assert after == before
+
+        invalid = client.get(
+            f"/api/sessions/{session_id}/restore-preview",
+            params={"backup_name": "../outside.sqlite3"},
+        )
+        assert invalid.status_code == 422
+
+
 def test_interrupted_turn_is_recovered_without_losing_user_message():
     with TestClient(app) as client:
         seed = client.post("/api/demo/seed", json={}).json()
