@@ -1597,6 +1597,51 @@ def test_context_preview_reports_lore_triggers_and_budget_without_calling_provid
         assert accidental.json()["diagnostics"]["context_characters"] > 0
 
 
+def test_lorebook_status_filters_rejected_and_unknown_and_prioritizes_confirmed_before_rumor_and_pending():
+    with TestClient(app) as client:
+        seeded = client.post("/api/demo/seed", json={}).json()
+        session_id, world_id = seeded["session_id"], seeded["world_id"]
+        entries = [
+            ("confirmed", "Hecho confirmado", "confirmed"),
+            ("rumor", "Rumor no verificado", "rumor"),
+            ("pending", "Propuesta pendiente", "pending"),
+            ("rejected", "Entrada rechazada", "rejected"),
+            ("unknown", "Estado legado desconocido", "custom_status"),
+        ]
+        with database.transaction() as conn:
+            for external_uid, title, status in entries:
+                conn.execute(
+                    "INSERT INTO lore_entries(id,world_id,external_uid,title,keywords_json,content,priority,canon_status) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
+                    (
+                        uuid.uuid4().hex, world_id, external_uid, title,
+                        json.dumps(["torre"]), f"Contenido de {title}.", 10, status,
+                    ),
+                )
+
+        response = client.post(
+            f"/api/sessions/{session_id}/context-preview",
+            json={"text": "Quiero investigar la torre.", "visibility": "scene"},
+        )
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        lore = payload["context"]["relevant_lore"]
+        titles = [item["title"] for item in lore]
+        statuses = {item["title"]: item["canon_status"] for item in lore}
+        assert titles[:3] == ["Hecho confirmado", "Rumor no verificado", "Propuesta pendiente"]
+        assert statuses == {
+            "Hecho confirmado": "confirmed",
+            "Rumor no verificado": "rumor",
+            "Propuesta pendiente": "pending",
+        }
+        omitted = {
+            item["title"]: item["reason"]
+            for item in payload["diagnostics"]["omitted_lore_by_limit"]
+        }
+        assert "rechazada" in omitted["Entrada rechazada"]
+        assert "desconocido" in omitted["Estado legado desconocido"]
+
+
 def test_private_context_preview_requires_present_recipient():
     with TestClient(app) as client:
         started, entities = _create_state_ops_world(client)
