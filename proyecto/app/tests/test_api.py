@@ -4998,6 +4998,60 @@ def test_legacy_audience_metadata_fails_closed_without_source_or_witnesses():
             assert "sin mensaje fuente ni testigos" in excluded["reason"]
 
 
+def test_legacy_messages_without_audience_or_explicit_recipient_are_excluded_from_every_npc():
+    with TestClient(app) as client:
+        seed = client.post("/api/demo/seed", json={}).json()
+        session_id, world_id = seed["session_id"], seed["world_id"]
+        entities = client.get(f"/api/worlds/{world_id}/entities").json()
+        maelis = next(entity for entity in entities if entity["name"] == "Maelis Orven")
+        ivar = next(entity for entity in entities if entity["name"] == "Ivar Dalen")
+        message_ids = {}
+        with database.transaction() as conn:
+            for key, role, text, metadata in [
+                ("legacy-user", "user", "Texto antiguo sin audiencia", "{}"),
+                ("legacy-assistant", "assistant", "Respuesta antigua sin audiencia", "{}"),
+                ("empty-scene", "assistant", "Texto de escena sin destinatarios", json.dumps({
+                    "visibility": "scene", "audience_ids": []
+                })),
+            ]:
+                message_id = uuid.uuid4().hex
+                message_ids[key] = message_id
+                conn.execute(
+                    "INSERT INTO messages(id,session_id,turn_id,turn_index,role,recipient_entity_id,"
+                    "content,provider,generation_status,metadata_json) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        message_id, session_id, "legacy-unscoped-" + key, 1, role, "",
+                        text, "mock", "complete", metadata,
+                    ),
+                )
+
+        with database.connection() as conn:
+            session = session_row(conn, session_id)
+            maelis_context = build_context(
+                conn, session, "¿Qué recuerdas?", maelis["id"],
+                "legacy-maelis-next", visibility="scene", include_diagnostics=True,
+            )
+            ivar_context = build_context(
+                conn, session, "¿Qué recuerdas?", ivar["id"],
+                "legacy-ivar-next", visibility="scene", include_diagnostics=True,
+            )
+
+        for context in (maelis_context, ivar_context):
+            contents = [item["content"] for item in context["recent_messages"]]
+            assert not any("Texto antiguo sin audiencia" in value for value in contents)
+            assert not any("Respuesta antigua sin audiencia" in value for value in contents)
+            assert not any("Texto de escena sin destinatarios" in value for value in contents)
+            excluded = {
+                item["message_id"]: item["reason"]
+                for item in context["_diagnostics"]["excluded_messages"]
+                if item["message_id"] in set(message_ids.values())
+            }
+            assert set(excluded) == set(message_ids.values())
+            assert "sin audiencia ni destinatario" in excluded[message_ids["legacy-user"]]
+            assert "sin audiencia ni destinatario" in excluded[message_ids["legacy-assistant"]]
+            assert "sin audiencia registrada" in excluded[message_ids["empty-scene"]]
+
+
 def test_undo_and_regenerate_private_turn_never_leaks_to_scene_bystanders(monkeypatch):
     with TestClient(app) as client:
         seed = client.post("/api/demo/seed", json={}).json()
