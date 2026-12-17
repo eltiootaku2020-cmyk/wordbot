@@ -4044,6 +4044,76 @@ def search_session_history(session_id: str, q: str, limit: int = 50, offset: int
     }
 
 
+@app.get("/api/sessions/{session_id}/usage")
+def get_session_provider_usage(session_id: str):
+    """Summarize reported token usage for one session; monetary cost is never inferred."""
+    with database.connection() as conn:
+        if session_row(conn, session_id) is None:
+            raise HTTPException(status_code=404, detail="Partida no encontrada.")
+        rows = conn.execute(
+            "SELECT provider,metadata_json FROM messages "
+            "WHERE session_id=? AND role='assistant' ORDER BY turn_index,id",
+            (session_id,),
+        ).fetchall()
+
+    summary: dict[str, Any] = {
+        "session_id": session_id,
+        "assistant_calls": len(rows),
+        "reported_calls": 0,
+        "unavailable_calls": 0,
+        "not_applicable_calls": 0,
+        "legacy_untracked_calls": 0,
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "total_tokens": 0,
+        "input_token_reports": 0,
+        "output_token_reports": 0,
+        "total_token_reports": 0,
+        "by_provider": {},
+    }
+    for row in rows:
+        try:
+            metadata = json.loads(row["metadata_json"] or "{}")
+            if not isinstance(metadata, dict):
+                metadata = {}
+        except (TypeError, ValueError, json.JSONDecodeError):
+            metadata = {}
+        usage = metadata.get("provider_usage")
+        if not isinstance(usage, dict):
+            summary["legacy_untracked_calls"] += 1
+            continue
+        status = usage.get("status")
+        if status == "not_applicable":
+            summary["not_applicable_calls"] += 1
+            continue
+        if status != "reported":
+            summary["unavailable_calls"] += 1
+            continue
+
+        summary["reported_calls"] += 1
+        provider_name = str(usage.get("provider") or row["provider"] or "unknown")
+        provider_summary = summary["by_provider"].setdefault(provider_name, {
+            "calls": 0, "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
+            "input_token_reports": 0, "output_token_reports": 0, "total_token_reports": 0,
+        })
+        provider_summary["calls"] += 1
+        for field in ("input_tokens", "output_tokens", "total_tokens"):
+            value = usage.get(field)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                summary[field] += value
+                summary[f"{field.removesuffix('_tokens')}_token_reports"] += 1
+                provider_summary[field] += value
+                provider_summary[f"{field.removesuffix('_tokens')}_token_reports"] += 1
+
+    for field in ("input_tokens", "output_tokens", "total_tokens"):
+        if summary[f"{field.removesuffix('_tokens')}_token_reports"] == 0:
+            summary[field] = None
+        for provider_summary in summary["by_provider"].values():
+            if provider_summary[f"{field.removesuffix('_tokens')}_token_reports"] == 0:
+                provider_summary[field] = None
+    return summary
+
+
 @app.get("/api/sessions/{session_id}/messages")
 def get_messages(session_id: str):
     with database.connection() as conn:
@@ -4399,7 +4469,12 @@ async def submit_turn(session_id: str, payload: TurnRequest):
                      "pending": result.pending,
                      "visibility": payload.visibility,
                      "audience_ids": audience_ids,
-                     "variation_cue": context.get("narrative_variation", {}).get("cue", "")
+                     "variation_cue": context.get("narrative_variation", {}).get("cue", ""),
+                     "provider_usage": getattr(provider, "usage_metadata", {
+                         "status": "unavailable",
+                         "provider": provider_name,
+                         "reason": "El proveedor no devolvió metadatos de uso.",
+                     })
                  }, ensure_ascii=False))
             )
             user_metadata_row = conn.execute(
