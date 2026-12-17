@@ -72,20 +72,20 @@ Este es un prototipo de desarrollo, no una aplicación final endurecida para pro
 
 ## Validación automática
 
-Nota histórica: las ejecuciones de 15, 38, 73, 79, 81 y 82 pruebas pertenecen a revisiones anteriores. La más reciente aprobó 83 pruebas Python y sintaxis JavaScript: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/40939319271. Ninguna sustituye la prueba manual en Windows.
+Nota histórica: las ejecuciones de 15, 38, 73, 79, 81, 82, 83 y 89 pruebas pertenecen a revisiones anteriores. La cadena actual (#64–#66) aprobó 248 pruebas Python y sintaxis JavaScript: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50140704948. Ninguna CI sustituye la prueba manual en Windows.
 
 ## Hallazgos importantes antes de una campaña larga
 
 - **Privacidad básica implementada y probada en CI:** el selector permite escena/grupo o privado con destinatario; mensajes y eventos se filtran por audiencia/testigos. La comprobación actual aún necesita una prueba manual en Windows para los flujos visuales.
 - Las operaciones de inventario y movimiento se validan localmente; las compras requieren acción afirmativa, coste y saldo suficiente. En datos heredados, los mensajes dirigidos conservan el límite por destinatario y los eventos sin fuente ni testigos no se incluyen en el prompt.
-- Faltan prueba manual de edición/undo e intercambio copiar/pegar en Windows, restauración visual con vista previa, revisión de otras variantes históricas y campaña narrativa real de 50–100 turnos. CI comprueba el aislamiento privado durante undo/regeneración con proveedor simulado; no sustituye la campaña real.
+- Faltan prueba manual de edición/undo e intercambio copiar/pegar en Windows, revisión de otras variantes históricas y campaña narrativa real de 50–100 turnos. La restauración visual con vista previa ya está implementada y probada en la PR #65. CI comprueba el aislamiento privado durante undo/regeneración con proveedor simulado; no sustituye la campaña real.
 
 No expongas el servidor a Internet: el prototipo está pensado para ejecutarse solo en el PC.
 
 
 ## Qué valida la CI actual
 
-La CI posterior al merge de PR #14 aprobó 89 pruebas Python y sintaxis JavaScript: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/40947007582. Incluye el preset de 77 entradas, JSON truncado, restauración tras 100 turnos simulados, compatibilidad de presencia/audiencia histórica, privacidad, reintentos/undo protegidos, concordancia de versión UI/JSON, bloqueo de revisiones durante generación y recuperación al cancelar el proveedor. La CI usa proveedor simulado; no usa respuestas reales de chats web, no demuestra el intercambio manual en Windows ni mide tokens/coste de API.
+La CI posterior al merge de PR #14 aprobó 89 pruebas Python y sintaxis JavaScript; ese resultado es histórico: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/40947007582. La validación más reciente de la cadena (#64–#66) aprobó 248 pruebas: https://github.com/eltiootaku2020-cmyk/wordbot/actions/runs/50140704948. La CI usa proveedor simulado; no usa respuestas reales de chats web, no demuestra el intercambio manual en Windows ni mide tokens/coste de API.
 
 Limitaciones conocidas:
 - Las compras se cobran dentro de `InventoryOperation acquire`; no debe emitirse además un `ResourceOperation spend` duplicado para ese evento.
