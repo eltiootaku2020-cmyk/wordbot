@@ -1022,7 +1022,7 @@ def build_context(
             reason = (
                 "entrada rechazada; no se incorpora al contexto"
                 if canon_status == "rejected"
-                else f"estado de canon no reconocido ({canon_status or 'vacío'}); se excluye por seguridad"
+                else f"estado de canon desconocido ({canon_status or 'vacío'}); se excluye por seguridad"
             )
             omitted_lore_debug.append({
                 "title": row["title"], "canon_status": canon_status or "unknown",
