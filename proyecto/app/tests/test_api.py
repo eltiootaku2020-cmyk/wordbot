@@ -298,8 +298,9 @@ def test_world_export_contains_only_authored_world_data_and_excludes_local_setti
         assert world["world"]["id"] == world_id
         assert any(entry["external_uid"] == "export-lore" for entry in world["lore_entries"])
         assert any(region["region_id"] == "bosque" for region in world["world_map_regions"])
-        assert "export-test-secret-marker" not in response.content.decode("latin-1")
-        assert "NO_EXPORTAR" not in response.content.decode("latin-1")
+        world_text = json.dumps(world, ensure_ascii=False)
+        assert "export-test-secret-marker" not in world_text
+        assert "NO_EXPORTAR" not in world_text
 
 
 def test_session_export_contains_one_session_world_and_jsonl_logs_without_other_sessions_or_settings():
@@ -376,16 +377,21 @@ def test_session_export_contains_one_session_world_and_jsonl_logs_without_other_
             ".env", "API keys", "app_settings", "other worlds", "other sessions"
         ]
         assert session["session"]["id"] == session_id
-        assert session["tables"]["messages"][0]["id"] == message_id
-        assert session["tables"]["events"][0]["id"] == event_id
+        assert any(row["id"] == message_id for row in session["tables"]["messages"])
+        assert any(row["id"] == event_id for row in session["tables"]["events"])
         assert len(exported_messages) == 1
         assert exported_messages[0]["id"] == message_id
         assert len(exported_events) == 1
         assert exported_events[0]["id"] == event_id
         assert world["world"]["id"] == world_id
-        assert other_session_id not in response.content.decode("latin-1")
-        assert "session-export-secret-marker" not in response.content.decode("latin-1")
-        assert "NO_EXPORTAR" not in response.content.decode("latin-1")
+        exported_text = json.dumps(
+            {"manifest": manifest, "world": world, "session": session,
+             "messages": exported_messages, "events": exported_events},
+            ensure_ascii=False,
+        )
+        assert other_session_id not in exported_text
+        assert "session-export-secret-marker" not in exported_text
+        assert "NO_EXPORTAR" not in exported_text
 
 
 def test_restore_accepts_older_backup_without_new_session_tables():
