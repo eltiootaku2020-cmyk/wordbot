@@ -210,7 +210,8 @@ CI aprobada con 83 pruebas Python y sintaxis JavaScript: https://github.com/elti
 - [x] Los mensajes antiguos sin `visibility/audience_ids` que conservan `recipient_entity_id` se limitan a ese destinatario.
 - [x] Eventos sin mensaje fuente resoluble y sin testigos se excluyen del contexto del modelo; queda diagnóstico y los registros siguen en la base para auditoría.
 - [x] La prueba de recuperación de eventos por relevancia usa testigos explícitos; la selección por relevancia no relaja el control de audiencia.
-- [ ] Revisar variantes históricas no cubiertas, restauración visual con vista previa, prueba manual Windows/Chromium y campaña narrativa real de 50–100 turnos.
+- [ ] Revisar variantes históricas no cubiertas, prueba manual Windows/Chromium y campaña narrativa real de 50–100 turnos.
+- [x] Restauración visual con vista previa completada después de esta actualización histórica (PR #65; CI de la rama superior).
 
 
 ## Actualización — 29-10-2026, privacidad durante undo/regeneración (PR #8)
@@ -220,7 +221,8 @@ CI aprobada con 83 pruebas Python y sintaxis JavaScript: https://github.com/elti
 - [x] Prueba combinada de turno privado → undo → regeneración con el mismo `request_id`.
 - [x] Verificar que un personaje ajeno no reciba la narración ni el evento confidencial antes del undo, después del undo o después de regenerar.
 - [x] Verificar que el destinatario original conserva acceso al diálogo privado regenerado y que el evento anulado queda en auditoría.
-- [ ] Prueba manual Windows/Chromium con ChatGPT/Gemini web; restauración visual con vista previa; campaña narrativa real de 50–100 turnos con reinicio/restauración.
+- [ ] Prueba manual Windows/Chromium con ChatGPT/Gemini web y campaña narrativa real de 50–100 turnos con reinicio/restauración.
+- [x] Restauración visual con vista previa añadida posteriormente en PR #65.
 
 
 ## Actualización — 29-10-2026, reintentos con snapshots obsoletos (PR #9 y PR #10)
