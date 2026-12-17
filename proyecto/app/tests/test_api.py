@@ -255,6 +255,47 @@ def test_backup_restore_preserves_npc_reasoning_map_discovery_and_travel_state()
         assert json.loads(travel_step["result_json"])["advanced"] is True
 
 
+def test_restore_accepts_older_backup_without_new_session_tables():
+    import sqlite3
+
+    with TestClient(app) as client:
+        seed = client.post("/api/demo/seed", json={}).json()
+        session_id = seed["session_id"]
+        backup = client.post(f"/api/sessions/{session_id}/backup", json={})
+        assert backup.status_code == 200, backup.text
+        backup_path = Path(backup.json()["path"])
+
+        # Simulate a backup made before the map, travel and NPC reasoning tables existed.
+        with sqlite3.connect(str(backup_path)) as backup_conn:
+            backup_conn.execute("PRAGMA foreign_keys=OFF")
+            for table in (
+                "session_knowledge_reasoning_assessments",
+                "session_travel_steps",
+                "session_travel_states",
+                "session_map_states",
+            ):
+                backup_conn.execute(f'DROP TABLE "{table}"')
+            backup_conn.commit()
+
+        restored = client.post(
+            f"/api/sessions/{session_id}/restore",
+            json={"backup_name": backup.json()["backup_name"], "confirmation": "RESTAURAR"},
+        )
+        assert restored.status_code == 200, restored.text
+        with database.connection() as conn:
+            for table in (
+                "session_knowledge_reasoning_assessments",
+                "session_travel_steps",
+                "session_travel_states",
+                "session_map_states",
+            ):
+                count = conn.execute(
+                    f"SELECT COUNT(*) AS n FROM {table} WHERE session_id=?",
+                    (session_id,),
+                ).fetchone()["n"]
+                assert count == 0
+
+
 def test_history_search_finds_messages_and_events_with_accent_insensitive_terms_only_in_selected_session():
     with TestClient(app) as client:
         seed = client.post("/api/demo/seed", json={}).json()
