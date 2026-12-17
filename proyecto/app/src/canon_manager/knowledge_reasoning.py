@@ -339,7 +339,7 @@ def normalize_report_text(text: str) -> str:
     """
     if not isinstance(text, str):
         return ""
-    normalized = text.casefold()
+    normalized = text.lower()
     return " ".join(normalized.split())
 
 
