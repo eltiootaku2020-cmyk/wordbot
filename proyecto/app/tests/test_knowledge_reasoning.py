@@ -249,6 +249,10 @@ def test_textual_match_normalizes_only_case_and_whitespace():
     assert normalize_report_text("El puente íntegro.") != normalize_report_text(
         "El puente integro."
     )
+    # Compatibility/canonical Unicode forms are not silently rewritten.
+    assert normalize_report_text("Ａ") != normalize_report_text("A")
+    assert normalize_report_text("oﬃce") != normalize_report_text("office")
+    assert normalize_report_text("café") != normalize_report_text("cafe\u0301")
 
 
 def test_corroboration_counts_distinct_independent_origins_not_transmissions():
