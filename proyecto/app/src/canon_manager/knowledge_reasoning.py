@@ -339,7 +339,7 @@ def normalize_report_text(text: str) -> str:
     """
     if not isinstance(text, str):
         return ""
-    normalized = unicodedata.normalize("NFKC", text).casefold()
+    normalized = text.casefold()
     return " ".join(normalized.split())
 
 
