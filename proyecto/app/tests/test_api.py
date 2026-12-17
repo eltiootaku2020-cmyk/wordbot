@@ -114,6 +114,147 @@ def test_restore_preview_describes_selected_backup_without_mutating_session():
         assert invalid.status_code == 422
 
 
+def test_backup_restore_preserves_npc_reasoning_map_discovery_and_travel_state():
+    with TestClient(app) as client:
+        seeded = client.post("/api/demo/seed", json={}).json()
+        session_id = seeded["session_id"]
+        world_id = seeded["world_id"]
+        entities = _entity_ids_by_name(client, world_id)
+        protagonist_id = next(
+            value for name, value in entities.items()
+            if name.lower() in {"protagonista", "protagonist"}
+        )
+        maelis_id = entities["Maelis Orven"]
+        brina_id = entities["Brina Solcor"]
+
+        left_source_id, right_source_id = uuid.uuid4().hex, uuid.uuid4().hex
+        left_communication_id, right_communication_id = uuid.uuid4().hex, uuid.uuid4().hex
+        left_transmission_id, right_transmission_id = uuid.uuid4().hex, uuid.uuid4().hex
+        reasoning_id = uuid.uuid4().hex
+        with database.transaction() as conn:
+            for event_id, ref, description in [
+                (left_source_id, "source-left", "La puerta estaba abierta."),
+                (right_source_id, "source-right", "La puerta estaba cerrada."),
+                (left_communication_id, "communication-left", "Protagonista informa a Brina."),
+                (right_communication_id, "communication-right", "Maelis informa a Brina."),
+            ]:
+                conn.execute(
+                    "INSERT INTO events(id,session_id,turn_id,external_ref,kind,entity_id,description,"
+                    "witnesses_json,status) VALUES(?,?,?,?,?,?,?,?,?)",
+                    (
+                        event_id, session_id, "backup-reasoning-turn", ref, "knowledge",
+                        protagonist_id, description, json.dumps([protagonist_id, brina_id, maelis_id]),
+                        "recorded",
+                    ),
+                )
+            for transmission_id, request_id, source_id, communication_id, sender_id, report in [
+                (left_transmission_id, "backup-reasoning-left", left_source_id,
+                 left_communication_id, protagonist_id, "La puerta estaba abierta."),
+                (right_transmission_id, "backup-reasoning-right", right_source_id,
+                 right_communication_id, maelis_id, "La puerta estaba cerrada."),
+            ]:
+                conn.execute(
+                    "INSERT INTO session_knowledge_transmissions("
+                    "id,session_id,request_id,source_event_id,communication_event_id,sender_entity_id,"
+                    "recipient_entity_id,transmission_kind,version_text,location,transmitted_total_minutes"
+                    ") VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        transmission_id, session_id, request_id, source_id, communication_id,
+                        sender_id, brina_id, "testimony", report, "Claro del bosque", 480,
+                    ),
+                )
+            conn.execute(
+                "INSERT INTO session_knowledge_reasoning_assessments("
+                "id,session_id,request_id,assessor_entity_id,left_transmission_id,right_transmission_id,"
+                "left_source_root_id,right_source_root_id,source_independence,outcome,confidence,rationale,"
+                "assessed_total_minutes) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (
+                    reasoning_id, session_id, "backup-reasoning-assessment", brina_id,
+                    left_transmission_id, right_transmission_id, left_source_id, right_source_id,
+                    "independent", "contradiction", 75,
+                    "Dos informes independientes describen estados incompatibles.", 480,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO session_map_states("
+                "session_id,region_id,x_m,y_m,cell_size_m,coordinate_system,exploration_json,schema_version"
+                ") VALUES(?,?,?,?,?,?,?,?)",
+                (
+                    session_id, "bosque", 125.0, 250.0, 100.0, "local_cartesian_m_v1",
+                    json.dumps({"discovered_cells": ["0:0", "1:0", "1:1"]}), 1,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO session_travel_states("
+                "session_id,region_id,route_json,next_waypoint_index,destination_x_m,destination_y_m,"
+                "destination_label,status,elapsed_seconds,clock_minutes_applied"
+                ") VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (
+                    session_id, "bosque", json.dumps({"waypoints": [[0, 0], [100, 0], [200, 100]]}),
+                    2, 200.0, 100.0, "Aldea", "paused", 75, 1,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO session_travel_steps(session_id,request_id,result_json) VALUES(?,?,?)",
+                (session_id, "backup-travel-step-001", json.dumps({"advanced": True, "index": 1})),
+            )
+
+        backup = client.post(f"/api/sessions/{session_id}/backup", json={})
+        assert backup.status_code == 200, backup.text
+        backup_name = backup.json()["backup_name"]
+        preview = client.get(
+            f"/api/sessions/{session_id}/restore-preview",
+            params={"backup_name": backup_name},
+        )
+        assert preview.status_code == 200, preview.text
+        counts = preview.json()["preview"]["counts"]
+        assert counts["session_knowledge_reasoning_assessments"] == 1
+        assert counts["session_map_states"] == 1
+        assert counts["session_travel_states"] == 1
+        assert counts["session_travel_steps"] == 1
+
+        with database.transaction() as conn:
+            conn.execute("DELETE FROM session_knowledge_reasoning_assessments WHERE session_id=?", (session_id,))
+            conn.execute("DELETE FROM session_knowledge_transmissions WHERE session_id=?", (session_id,))
+            conn.execute("DELETE FROM session_map_states WHERE session_id=?", (session_id,))
+            conn.execute("DELETE FROM session_travel_steps WHERE session_id=?", (session_id,))
+            conn.execute("DELETE FROM session_travel_states WHERE session_id=?", (session_id,))
+
+        restored = client.post(
+            f"/api/sessions/{session_id}/restore",
+            json={"backup_name": backup_name, "confirmation": "RESTAURAR"},
+        )
+        assert restored.status_code == 200, restored.text
+        with database.connection() as conn:
+            reasoning = conn.execute(
+                "SELECT * FROM session_knowledge_reasoning_assessments WHERE id=?", (reasoning_id,)
+            ).fetchone()
+            left_report = conn.execute(
+                "SELECT version_text FROM session_knowledge_transmissions WHERE id=?", (left_transmission_id,)
+            ).fetchone()
+            map_state = conn.execute(
+                "SELECT * FROM session_map_states WHERE session_id=? AND region_id='bosque'", (session_id,)
+            ).fetchone()
+            travel_state = conn.execute(
+                "SELECT * FROM session_travel_states WHERE session_id=?", (session_id,)
+            ).fetchone()
+            travel_step = conn.execute(
+                "SELECT * FROM session_travel_steps WHERE session_id=? AND request_id='backup-travel-step-001'",
+                (session_id,),
+            ).fetchone()
+
+        assert reasoning is not None
+        assert reasoning["outcome"] == "contradiction"
+        assert reasoning["assessor_entity_id"] == brina_id
+        assert left_report is not None and left_report["version_text"] == "La puerta estaba abierta."
+        assert map_state is not None
+        assert map_state["exploration_json"] == json.dumps({"discovered_cells": ["0:0", "1:0", "1:1"]})
+        assert travel_state is not None and travel_state["status"] == "paused"
+        assert travel_state["destination_label"] == "Aldea"
+        assert travel_step is not None
+        assert json.loads(travel_step["result_json"])["advanced"] is True
+
+
 def test_history_search_finds_messages_and_events_with_accent_insensitive_terms_only_in_selected_session():
     with TestClient(app) as client:
         seed = client.post("/api/demo/seed", json={}).json()
